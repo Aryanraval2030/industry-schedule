@@ -1,0 +1,1590 @@
+================================================================================
+              REAL-TIME CHAT APPLICATION BACKEND - API DOCUMENTATION
+================================================================================
+
+Project Name : realtime-chat-backend (Node.js + Express.js + MongoDB + Socket.IO)
+Base URL     : http://localhost:5000
+Auth Method  : JSON Web Token (JWT) via HTTP-only Cookie ("jwt") OR
+               "Authorization: Bearer <token>" Header
+
+--------------------------------------------------------------------------------
+TABLE OF CONTENTS
+--------------------------------------------------------------------------------
+1. Overview: HTTP APIs vs. Socket.IO Events
+2. Server Configuration & Required Environment Variables
+3. Authentication & Token Guide (How JWT & User IDs Work)
+4. URL Parameters & Query Parameters Explained
+5. HTTP REST API Reference
+   - Category A: Authentication APIs
+     * A1. Register User
+     * A2. Login User
+     * A3. Logout User
+     * A4. Get Current User
+   - Category B: User APIs
+     * B1. Get All Users
+     * B2. Get User By ID
+   - Category C: Messaging APIs
+     * C1. Send Message
+     * C2. Get Chat History (and Mark Received Messages as Seen)
+     * C3. Note on "Mark Messages as Seen"
+   - Category D: System / Health Check API
+     * D1. Health Check
+6. Socket.IO Real-Time Documentation
+   - Connection & JWT Handshake Authentication
+   - Socket.IO Events Reference
+     * Event 1: connection / connect
+     * Event 2: connect_error
+     * Event 3: userOnline
+     * Event 4: sendMessage
+     * Event 5: receiveMessage
+     * Event 6: messageSeen
+     * Event 7: messageError
+     * Event 8: disconnect
+     * Event 9: userOffline
+7. Step-by-Step Testing Guide Using Postman (HTTP + Socket.IO)
+8. Data Models Reference (User & Message)
+9. Common Errors and Their Solutions
+
+
+================================================================================
+1. OVERVIEW: HTTP APIs VS. SOCKET.IO EVENTS
+================================================================================
+
+This backend uses TWO different communication systems that work together:
+
+1. HTTP REST APIs (Request -> Response):
+   - Used for actions like registering, logging in, fetching user lists,
+     reading saved chat history, and sending messages via standard HTTP requests.
+   - The client sends a request (GET, POST, etc.) to a URL starting with
+     http://localhost:5000/api/... and the server sends back a JSON response.
+   - HTTP connections close as soon as the response is sent.
+
+2. Socket.IO Events (Persistent Real-Time Connection):
+   - Used for instant, live updates WITHOUT refreshing or polling the server.
+   - The client opens a persistent WebSocket/Socket.IO connection to
+     http://localhost:5000 using a valid JWT token.
+   - Used for:
+     * Knowing immediately when users come online or go offline.
+     * Receiving new chat messages instantly in real time.
+     * Sending messages in real time.
+     * Seeing instant "message seen" (read receipt) updates.
+
+How they connect together:
+- Even if a user sends a message using the HTTP endpoint
+  (POST /api/messages/send/:receiverId), the server saves it to MongoDB AND
+  automatically pushes the "receiveMessage" Socket.IO event to the receiver
+  if the receiver is connected via Socket.IO.
+- Similarly, fetching chat history via HTTP (GET /api/messages/:userId) marks
+  unseen messages as seen in MongoDB AND emits the "messageSeen" Socket.IO
+  event to the sender.
+
+
+================================================================================
+2. SERVER CONFIGURATION & REQUIRED ENVIRONMENT VARIABLES
+================================================================================
+
+Server Port & Base URL:
+- Default PORT: 5000
+- Base URL    : http://localhost:5000
+
+Required Environment Variables (.env file in the backend root folder):
+1. MONGO_URI (REQUIRED)
+   - Your MongoDB connection string.
+   - Example: MONGO_URI=mongodb://127.0.0.1:27017/chatApp
+     (or a MongoDB Atlas connection string: mongodb+srv://...)
+   - Note: The server will exit immediately on startup if MONGO_URI is missing.
+
+2. JWT_SECRET (REQUIRED)
+   - A secret text string used to sign and verify JWT authentication tokens.
+   - Example: JWT_SECRET=your_super_secret_key_here
+   - Note: Token creation and protected APIs will fail if JWT_SECRET is missing.
+
+3. PORT (OPTIONAL)
+   - Port the server listens on. Defaults to 5000 if not set.
+   - Example: PORT=5000
+
+4. CLIENT_URL (OPTIONAL)
+   - Allowed frontend origin for CORS (Cross-Origin Resource Sharing) on both
+     Express and Socket.IO (with credentials: true).
+   - Defaults to http://localhost:5173 if not set.
+   - Example: CLIENT_URL=http://localhost:5173
+
+5. NODE_ENV (OPTIONAL)
+   - Set to "development" locally or "production" when deployed.
+   - When set to "production":
+     * The "jwt" cookie is marked secure: true (HTTPS only).
+     * Unhandled 500 error details are hidden behind "Internal Server Error".
+
+Middleware Configured on Express (server.js):
+- cors({ origin: CLIENT_URL || 'http://localhost:5173', credentials: true })
+- express.json() (parses JSON request bodies)
+- express.urlencoded({ extended: true }) (parses URL-encoded form bodies)
+- cookie-parser (reads cookies such as the "jwt" cookie)
+
+
+================================================================================
+3. AUTHENTICATION & TOKEN GUIDE (HOW JWT & USER IDs WORK)
+================================================================================
+
+How JWT Authentication Works:
+- When you Register (POST /api/auth/register) or Login (POST /api/auth/login),
+  the server creates a JWT token signed with JWT_SECRET (valid for 7 days).
+- The token payload contains: { "userId": "<your_mongodb_user_id>" }
+- The server delivers this token in TWO ways at the same time:
+  1. In the JSON response body as "token": "<jwt_token>"
+  2. As an HTTP-only cookie named "jwt" (expires in 7 days, sameSite: "lax")
+
+Which APIs Require JWT Authentication?
+- PUBLIC (No JWT required):
+  * GET  /api/health
+  * POST /api/auth/register
+  * POST /api/auth/login
+  * POST /api/auth/logout (optional token: if provided, also marks user offline)
+- PROTECTED (JWT REQUIRED):
+  * GET  /api/auth/me
+  * GET  /api/users
+  * GET  /api/users/:id
+  * POST /api/messages/send/:receiverId
+  * GET  /api/messages/:userId
+  * All Socket.IO connections (checked in io.use() handshake middleware)
+
+How the Server Reads Your JWT Token (Important!):
+On protected HTTP endpoints, the middleware checks in this exact order:
+  1st: Cookie named "jwt" (req.cookies.jwt)
+  2nd: Request Header "Authorization: Bearer <your_token>"
+
+IMPORTANT TIP FOR POSTMAN USERS:
+Because the server checks the "jwt" cookie BEFORE the Authorization header,
+if Postman automatically saved a "jwt" cookie from an earlier Login/Register
+request, that cookie will override any Bearer token you paste into the
+Authorization header! When testing two different users in Postman, either:
+- Clear Postman's Cookies for localhost before switching users, OR
+- Use the cookie/header carefully per user.
+
+How to Obtain User IDs:
+Every user has a MongoDB "_id" (a 24-character hex string, e.g.
+"6746f1a2b3c4d5e6f7a8b9c1"). You can get user IDs from:
+1. The "user._id" field returned when registering (POST /api/auth/register).
+2. The "user._id" field returned when logging in (POST /api/auth/login).
+3. The "user._id" field returned by GET /api/auth/me (your own user ID).
+4. The "users" array returned by GET /api/users (gives IDs of all OTHER users).
+
+
+================================================================================
+4. URL PARAMETERS & QUERY PARAMETERS EXPLAINED
+================================================================================
+
+1. URL Parameters (Route Parameters):
+   URL parameters are dynamic parts of the endpoint URL marked with a colon (:).
+   You must replace the ":name" placeholder with an actual valid MongoDB
+   ObjectId (24 hexadecimal characters, 0-9 and a-f).
+
+   - :id (used in GET /api/users/:id)
+     The MongoDB _id of the user whose profile you want to fetch.
+     Example URL: http://localhost:5000/api/users/6746f1a2b3c4d5e6f7a8b9c2
+
+   - :receiverId (used in POST /api/messages/send/:receiverId)
+     The MongoDB _id of the user you want to send a message to.
+     Example URL: http://localhost:5000/api/messages/send/6746f1a2b3c4d5e6f7a8b9c2
+
+   - :userId (used in GET /api/messages/:userId)
+     The MongoDB _id of the other user in the 1-on-1 chat conversation.
+     Example URL: http://localhost:5000/api/messages/6746f1a2b3c4d5e6f7a8b9c2
+
+   Note: Passing an invalid ID format (like "123" or "abc") returns HTTP 400.
+
+2. Query Parameters:
+   This backend does NOT use any URL query parameters (such as ?page=1 or
+   ?limit=20 or ?search=alice) on any endpoint. Do not add query parameters
+   expecting pagination or filtering.
+
+
+================================================================================
+5. HTTP REST API REFERENCE
+================================================================================
+
+--------------------------------------------------------------------------------
+CATEGORY A: AUTHENTICATION APIs
+--------------------------------------------------------------------------------
+
+................................................................................
+A1. Register User
+................................................................................
+1. API Name:
+   Register User
+
+2. HTTP Method:
+   POST
+
+3. Complete API URL:
+   http://localhost:5000/api/auth/register
+
+4. Purpose:
+   Creates a new user account in MongoDB, hashes the password using bcrypt,
+   generates a JWT token, sets an HTTP-only "jwt" cookie, and returns the
+   created user profile along with the token.
+
+5. Authentication Required:
+   No
+
+6. Headers:
+   Content-Type: application/json
+
+7. Request Body (JSON example):
+   {
+     "name": "Alice",
+     "email": "alice@example.com",
+     "password": "password123",
+     "profilePicture": "https://example.com/avatar.png"
+   }
+   Field Rules:
+   - name           (string, required): 2 to 60 characters (trimmed).
+   - email          (string, required): Valid email format, stored lowercase,
+                                        must be unique.
+   - password       (string, required): At least 6 characters.
+   - profilePicture (string, optional): URL/string; defaults to "" if omitted.
+
+8. Expected Success Response:
+   Status: 201 Created
+   Set-Cookie: jwt=<jwt_token>; Path=/; HttpOnly; SameSite=Lax
+   {
+     "success": true,
+     "message": "User registered successfully.",
+     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+     "user": {
+       "_id": "6746f1a2b3c4d5e6f7a8b9c1",
+       "name": "Alice",
+       "email": "alice@example.com",
+       "profilePicture": "https://example.com/avatar.png",
+       "isOnline": false,
+       "lastSeen": "2026-11-27T08:42:40.000Z",
+       "createdAt": "2026-11-27T08:42:40.000Z"
+     }
+   }
+
+9. Possible Error Responses:
+   - 400 Bad Request (Invalid or missing name):
+     {
+       "success": false,
+       "message": "Name is required and must be at least 2 characters long."
+     }
+   - 400 Bad Request (Invalid or missing email):
+     {
+       "success": false,
+       "message": "Invalid email address."
+     }
+   - 400 Bad Request (Invalid or short password):
+     {
+       "success": false,
+       "message": "Invalid password. Password must be at least 6 characters long."
+     }
+   - 400 Bad Request (Name longer than 60 characters - Mongoose validation):
+     {
+       "success": false,
+       "message": "Name cannot exceed 60 characters"
+     }
+   - 400 Bad Request (Malformed JSON body):
+     {
+       "success": false,
+       "message": "Invalid JSON payload."
+     }
+   - 409 Conflict (Email already exists):
+     {
+       "success": false,
+       "message": "User already exists with this email."
+     }
+   - 500 Internal Server Error (e.g., JWT_SECRET missing or unexpected failure):
+     {
+       "success": false,
+       "message": "JWT_SECRET is not configured"
+     }
+
+10. When and why to use this API:
+    Use this when a brand-new user signs up in your application for the first
+    time. You need at least two registered users to test chatting.
+
+
+................................................................................
+A2. Login User
+................................................................................
+1. API Name:
+   Login User
+
+2. HTTP Method:
+   POST
+
+3. Complete API URL:
+   http://localhost:5000/api/auth/login
+
+4. Purpose:
+   Verifies an existing user's email and password, sets isOnline to true and
+   updates lastSeen in MongoDB, generates a fresh JWT token, sets the "jwt"
+   HTTP-only cookie, and returns the token and user details.
+
+5. Authentication Required:
+   No
+
+6. Headers:
+   Content-Type: application/json
+
+7. Request Body (JSON example):
+   {
+     "email": "alice@example.com",
+     "password": "password123"
+   }
+   Field Rules:
+   - email    (string, required): Valid email address.
+   - password (string, required): Non-empty password string.
+
+8. Expected Success Response:
+   Status: 200 OK
+   Set-Cookie: jwt=<jwt_token>; Path=/; HttpOnly; SameSite=Lax
+   {
+     "success": true,
+     "message": "Logged in successfully.",
+     "token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+     "user": {
+       "_id": "6746f1a2b3c4d5e6f7a8b9c1",
+       "name": "Alice",
+       "email": "alice@example.com",
+       "profilePicture": "https://example.com/avatar.png",
+       "isOnline": true,
+       "lastSeen": "2026-11-27T08:45:00.000Z",
+       "createdAt": "2026-11-27T08:42:40.000Z"
+     }
+   }
+
+9. Possible Error Responses:
+   - 400 Bad Request (Invalid email format):
+     {
+       "success": false,
+       "message": "Invalid email address."
+     }
+   - 400 Bad Request (Missing or empty password):
+     {
+       "success": false,
+       "message": "Invalid password. Password is required."
+     }
+   - 400 Bad Request (Malformed JSON body):
+     {
+       "success": false,
+       "message": "Invalid JSON payload."
+     }
+   - 401 Unauthorized (Wrong password or unregistered email):
+     {
+       "success": false,
+       "message": "Invalid email or password."
+     }
+   - 500 Internal Server Error:
+     {
+       "success": false,
+       "message": "Internal Server Error"
+     }
+
+10. When and why to use this API:
+    Use this whenever an existing user signs in to obtain a valid JWT token
+    for accessing protected HTTP APIs and connecting to Socket.IO.
+
+
+................................................................................
+A3. Logout User
+................................................................................
+1. API Name:
+   Logout User
+
+2. HTTP Method:
+   POST
+
+3. Complete API URL:
+   http://localhost:5000/api/auth/logout
+
+4. Purpose:
+   Logs out the user by clearing the "jwt" cookie. If a valid JWT token is
+   included in the request (via cookie or Bearer header), it also updates that
+   user's database record to isOnline: false and updates lastSeen to now.
+
+5. Authentication Required:
+   No (Public route, though sending the JWT cookie or Authorization header is
+   recommended so the server marks the user offline in MongoDB).
+
+6. Headers:
+   Optional:
+   Authorization: Bearer <jwt_token>
+   (or Cookie: jwt=<jwt_token>)
+
+7. Request Body (JSON example):
+   None (leave request body empty).
+
+8. Expected Success Response:
+   Status: 200 OK
+   Set-Cookie: jwt=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly; SameSite=Lax
+   {
+     "success": true,
+     "message": "Logged out successfully."
+   }
+
+9. Possible Error Responses:
+   - Note: Even if the token is expired or invalid, logout ignores the JWT
+     error, clears the cookie, and returns 200 OK.
+   - 500 Internal Server Error (Only if an unexpected database/server error occurs):
+     {
+       "success": false,
+       "message": "Internal Server Error"
+     }
+
+10. When and why to use this API:
+    Use this when a user clicks "Logout" in the app to clear their session
+    cookie and mark them offline in the database. Note: If your client stores
+    the JWT in localStorage/state (instead of only cookies), the client must
+    also delete its stored token and disconnect its Socket.IO connection.
+
+
+................................................................................
+A4. Get Current User
+................................................................................
+1. API Name:
+   Get Current User
+
+2. HTTP Method:
+   GET
+
+3. Complete API URL:
+   http://localhost:5000/api/auth/me
+
+4. Purpose:
+   Returns the profile details (excluding password) of the currently
+   authenticated user identified by the JWT token.
+
+5. Authentication Required:
+   Yes
+
+6. Headers:
+   Authorization: Bearer <jwt_token>
+   (OR Cookie: jwt=<jwt_token>)
+
+7. Request Body (JSON example):
+   None (GET requests do not take a body).
+
+8. Expected Success Response:
+   Status: 200 OK
+   {
+     "success": true,
+     "user": {
+       "_id": "6746f1a2b3c4d5e6f7a8b9c1",
+       "name": "Alice",
+       "email": "alice@example.com",
+       "profilePicture": "https://example.com/avatar.png",
+       "isOnline": true,
+       "lastSeen": "2026-11-27T08:45:00.000Z",
+       "createdAt": "2026-11-27T08:42:40.000Z"
+     }
+   }
+
+9. Possible Error Responses:
+   - 401 Unauthorized (No cookie and no Bearer token):
+     {
+       "success": false,
+       "message": "Unauthorized access. No authentication token provided."
+     }
+   - 401 Unauthorized (Invalid or expired JWT):
+     {
+       "success": false,
+       "message": "Unauthorized access. Invalid or expired token."
+     }
+   - 401 Unauthorized (Decoded token does not contain a valid userId):
+     {
+       "success": false,
+       "message": "Unauthorized access. Invalid token payload."
+     }
+   - 401 Unauthorized (User was deleted from MongoDB):
+     {
+       "success": false,
+       "message": "Unauthorized access. User no longer exists."
+     }
+   - 500 Internal Server Error (JWT_SECRET not set on server):
+     {
+       "success": false,
+       "message": "Server authentication configuration error."
+     }
+
+10. When and why to use this API:
+    Use this when the app loads/refreshes to check if the user is still logged
+    in and to retrieve the logged-in user's own _id, name, email, and status.
+
+
+--------------------------------------------------------------------------------
+CATEGORY B: USER APIs
+--------------------------------------------------------------------------------
+
+................................................................................
+B1. Get All Users
+................................................................................
+1. API Name:
+   Get All Users
+
+2. HTTP Method:
+   GET
+
+3. Complete API URL:
+   http://localhost:5000/api/users
+
+4. Purpose:
+   Retrieves a list of all registered users EXCEPT the currently logged-in
+   user. Passwords are excluded. Results are sorted with online users first
+   (isOnline: -1) and then alphabetically by name (name: 1).
+
+5. Authentication Required:
+   Yes
+
+6. Headers:
+   Authorization: Bearer <jwt_token>
+   (OR Cookie: jwt=<jwt_token>)
+
+7. Request Body (JSON example):
+   None
+
+8. Expected Success Response:
+   Status: 200 OK
+   {
+     "success": true,
+     "count": 2,
+     "users": [
+       {
+         "_id": "6746f1a2b3c4d5e6f7a8b9c2",
+         "name": "Bob",
+         "email": "bob@example.com",
+         "profilePicture": "",
+         "isOnline": true,
+         "lastSeen": "2026-11-27T08:46:00.000Z",
+         "createdAt": "2026-11-27T08:43:10.000Z"
+       },
+       {
+         "_id": "6746f1a2b3c4d5e6f7a8b9c3",
+         "name": "Charlie",
+         "email": "charlie@example.com",
+         "profilePicture": "",
+         "isOnline": false,
+         "lastSeen": "2026-11-27T08:44:00.000Z",
+         "createdAt": "2026-11-27T08:44:00.000Z"
+       }
+     ]
+   }
+
+9. Possible Error Responses:
+   - 401 Unauthorized (Missing, invalid, or expired token):
+     {
+       "success": false,
+       "message": "Unauthorized access. No authentication token provided."
+     }
+   - 500 Internal Server Error:
+     {
+       "success": false,
+       "message": "Internal Server Error"
+     }
+
+10. When and why to use this API:
+    Use this to populate the chat sidebar / contacts list so the logged-in
+    user can see other users, check who is online, and grab a user's "_id"
+    to start a chat.
+
+
+................................................................................
+B2. Get User By ID
+................................................................................
+1. API Name:
+   Get User By ID
+
+2. HTTP Method:
+   GET
+
+3. Complete API URL:
+   http://localhost:5000/api/users/:id
+   Example URL with sample ID:
+   http://localhost:5000/api/users/6746f1a2b3c4d5e6f7a8b9c2
+
+   URL Parameter:
+   - :id -> MongoDB ObjectId of the user to fetch.
+
+4. Purpose:
+   Retrieves the profile details (excluding password) of a single user by
+   their MongoDB _id.
+
+5. Authentication Required:
+   Yes
+
+6. Headers:
+   Authorization: Bearer <jwt_token>
+   (OR Cookie: jwt=<jwt_token>)
+
+7. Request Body (JSON example):
+   None
+
+8. Expected Success Response:
+   Status: 200 OK
+   {
+     "success": true,
+     "user": {
+       "_id": "6746f1a2b3c4d5e6f7a8b9c2",
+       "name": "Bob",
+       "email": "bob@example.com",
+       "profilePicture": "",
+       "isOnline": true,
+       "lastSeen": "2026-11-27T08:46:00.000Z",
+       "createdAt": "2026-11-27T08:43:10.000Z"
+     }
+   }
+
+9. Possible Error Responses:
+   - 400 Bad Request (Invalid MongoDB ObjectId format):
+     {
+       "success": false,
+       "message": "Invalid MongoDB ObjectId for user."
+     }
+   - 401 Unauthorized:
+     {
+       "success": false,
+       "message": "Unauthorized access. No authentication token provided."
+     }
+   - 404 Not Found (Valid ObjectId, but no user exists with that ID):
+     {
+       "success": false,
+       "message": "User not found."
+     }
+   - 500 Internal Server Error:
+     {
+       "success": false,
+       "message": "Internal Server Error"
+     }
+
+10. When and why to use this API:
+    Use this when opening a specific user's profile or chat header to display
+    their latest name, profilePicture, isOnline status, and lastSeen timestamp.
+
+
+--------------------------------------------------------------------------------
+CATEGORY C: MESSAGING APIs
+--------------------------------------------------------------------------------
+
+................................................................................
+C1. Send Message
+................................................................................
+1. API Name:
+   Send Message
+
+2. HTTP Method:
+   POST
+
+3. Complete API URL:
+   http://localhost:5000/api/messages/send/:receiverId
+   Example URL with sample ID:
+   http://localhost:5000/api/messages/send/6746f1a2b3c4d5e6f7a8b9c2
+
+   URL Parameter:
+   - :receiverId -> MongoDB ObjectId of the user receiving the message.
+
+4. Purpose:
+   Sends a text message from the currently logged-in user to the specified
+   receiver, saves the message in MongoDB (with isSeen: false), and pushes
+   the "receiveMessage" Socket.IO event in real time to all active sockets
+   belonging to the receiver.
+
+5. Authentication Required:
+   Yes
+
+6. Headers:
+   Content-Type: application/json
+   Authorization: Bearer <jwt_token>
+   (OR Cookie: jwt=<jwt_token>)
+
+7. Request Body (JSON example):
+   {
+     "text": "Hi Bob! How is the project going?"
+   }
+   Field Rules:
+   - text (string, required): Non-empty after trimming whitespace; maximum
+                              5000 characters.
+
+8. Expected Success Response:
+   Status: 201 Created
+   {
+     "success": true,
+     "message": "Message sent successfully.",
+     "data": {
+       "_id": "6746f210b3c4d5e6f7a8b9d1",
+       "sender": "6746f1a2b3c4d5e6f7a8b9c1",
+       "receiver": "6746f1a2b3c4d5e6f7a8b9c2",
+       "text": "Hi Bob! How is the project going?",
+       "isSeen": false,
+       "createdAt": "2026-11-27T08:50:00.000Z"
+     }
+   }
+
+9. Possible Error Responses:
+   - 400 Bad Request (Invalid receiver ObjectId):
+     {
+       "success": false,
+       "message": "Invalid MongoDB ObjectId for receiver."
+     }
+   - 400 Bad Request (Trying to message yourself):
+     {
+       "success": false,
+       "message": "Cannot send a message to yourself."
+     }
+   - 400 Bad Request (Missing, non-string, or blank/whitespace-only text):
+     {
+       "success": false,
+       "message": "Message text is required."
+     }
+   - 400 Bad Request (Text exceeds 5000 characters - Mongoose validation):
+     {
+       "success": false,
+       "message": "Message cannot exceed 5000 characters"
+     }
+   - 400 Bad Request (Malformed JSON body):
+     {
+       "success": false,
+       "message": "Invalid JSON payload."
+     }
+   - 401 Unauthorized:
+     {
+       "success": false,
+       "message": "Unauthorized access. No authentication token provided."
+     }
+   - 404 Not Found (Receiver ID does not exist in Users collection):
+     {
+       "success": false,
+       "message": "Receiver user not found."
+     }
+   - 500 Internal Server Error:
+     {
+       "success": false,
+       "message": "Internal Server Error"
+     }
+
+10. When and why to use this API:
+    Use this when sending a message over HTTP REST (for example, in Postman
+    tests, or if a frontend prefers REST POST for sending messages while
+    still letting the backend deliver it via Socket.IO to the receiver).
+
+
+................................................................................
+C2. Get Chat History (and Automatically Mark Received Messages as Seen)
+................................................................................
+1. API Name:
+   Get Chat History
+
+2. HTTP Method:
+   GET
+
+3. Complete API URL:
+   http://localhost:5000/api/messages/:userId
+   Example URL with sample ID:
+   http://localhost:5000/api/messages/6746f1a2b3c4d5e6f7a8b9c2
+
+   URL Parameter:
+   - :userId -> MongoDB ObjectId of the other user in the conversation.
+
+4. Purpose:
+   Fetches the full 1-on-1 message history between the logged-in user and
+   :userId sorted chronologically (oldest to newest by createdAt).
+   IMPORTANT SIDE EFFECT: Before returning the messages, this endpoint
+   automatically marks all unseen messages sent BY :userId TO the logged-in
+   user as isSeen: true, and if any messages were updated, emits the
+   "messageSeen" Socket.IO event to :userId.
+
+   Privacy / Isolation:
+   Only messages where (sender = you AND receiver = :userId) OR
+   (sender = :userId AND receiver = you) are returned. A third user cannot
+   read your private messages with someone else.
+
+5. Authentication Required:
+   Yes
+
+6. Headers:
+   Authorization: Bearer <jwt_token>
+   (OR Cookie: jwt=<jwt_token>)
+
+7. Request Body (JSON example):
+   None
+
+8. Expected Success Response:
+   Status: 200 OK
+   {
+     "success": true,
+     "count": 2,
+     "messages": [
+       {
+         "_id": "6746f210b3c4d5e6f7a8b9d1",
+         "sender": "6746f1a2b3c4d5e6f7a8b9c2",
+         "receiver": "6746f1a2b3c4d5e6f7a8b9c1",
+         "text": "Hi Alice!",
+         "isSeen": true,
+         "createdAt": "2026-11-27T08:50:00.000Z"
+       },
+       {
+         "_id": "6746f215b3c4d5e6f7a8b9d2",
+         "sender": "6746f1a2b3c4d5e6f7a8b9c1",
+         "receiver": "6746f1a2b3c4d5e6f7a8b9c2",
+         "text": "Hey Bob!",
+         "isSeen": false,
+         "createdAt": "2026-11-27T08:51:00.000Z"
+       }
+     ]
+   }
+
+9. Possible Error Responses:
+   - 400 Bad Request (Invalid MongoDB ObjectId format):
+     {
+       "success": false,
+       "message": "Invalid MongoDB ObjectId for user."
+     }
+   - 401 Unauthorized:
+     {
+       "success": false,
+       "message": "Unauthorized access. No authentication token provided."
+     }
+   - 404 Not Found (The target userId does not exist):
+     {
+       "success": false,
+       "message": "User not found."
+     }
+   - 500 Internal Server Error:
+     {
+       "success": false,
+       "message": "Internal Server Error"
+     }
+
+10. When and why to use this API:
+    Use this when a user opens a conversation window with another user to
+    load past messages and automatically mark incoming unread messages as seen.
+
+
+................................................................................
+C3. Note on "Mark Messages as Seen"
+................................................................................
+Does a separate HTTP REST endpoint exist for marking messages as seen?
+NO. In routes/messageRoutes.js, only two HTTP routes exist:
+  - POST /api/messages/send/:receiverId
+  - GET  /api/messages/:userId
+
+In this backend, marking messages as seen is handled in TWO existing ways:
+1. Automatically via HTTP:
+   Calling GET /api/messages/:userId (documented in C2 above) automatically
+   updates all unseen messages sent by :userId to the logged-in user to
+   isSeen: true and notifies :userId via the Socket.IO "messageSeen" event.
+2. Explicitly in real time via Socket.IO:
+   Emitting the "messageSeen" Socket.IO event from the receiver's socket
+   (documented in Section 6, Event 6).
+
+
+--------------------------------------------------------------------------------
+CATEGORY D: SYSTEM / HEALTH CHECK API
+--------------------------------------------------------------------------------
+
+................................................................................
+D1. Health Check
+................................................................................
+1. API Name:
+   Health Check
+
+2. HTTP Method:
+   GET
+
+3. Complete API URL:
+   http://localhost:5000/api/health
+
+4. Purpose:
+   Verifies that the Express server is running and reachable.
+
+5. Authentication Required:
+   No
+
+6. Headers:
+   None required
+
+7. Request Body (JSON example):
+   None
+
+8. Expected Success Response:
+   Status: 200 OK
+   {
+     "success": true,
+     "message": "Real-Time Chat Backend is running."
+   }
+
+9. Possible Error Responses:
+   - 404 Not Found (if you mistype the URL path):
+     {
+       "success": false,
+       "message": "Route not found: GET /api/healt"
+     }
+
+10. When and why to use this API:
+    Use this first after starting the server ("npm start" or "npm run dev")
+    to confirm the backend is up before testing login or chat APIs.
+
+
+================================================================================
+6. SOCKET.IO REAL-TIME DOCUMENTATION
+================================================================================
+
+Socket.IO Server URL : http://localhost:5000
+CORS Configuration   : origin = CLIENT_URL || "http://localhost:5173"
+                       methods = ["GET", "POST"]
+                       credentials = true
+
+--------------------------------------------------------------------------------
+CONNECTION & JWT HANDSHAKE AUTHENTICATION
+--------------------------------------------------------------------------------
+Every Socket.IO connection MUST include a valid JWT token. The server checks
+for the token in io.use() in this order:
+  1. Handshake auth object:   socket.handshake.auth.token
+                              (raw "<token>" or "Bearer <token>")
+  2. Authorization header:    socket.handshake.headers.authorization
+                              ("Bearer <token>")
+  3. Cookie header:           "jwt" cookie in socket.handshake.headers.cookie
+
+If the token is missing, invalid, expired, or the user does not exist in
+MongoDB, the server rejects the connection and fires "connect_error" on the
+client.
+
+Multi-Device / Multi-Tab Support:
+The server stores a Set of active socket IDs per userId (userSocketMap). A user
+is considered "online" as long as they have at least 1 active socket connection.
+
+--------------------------------------------------------------------------------
+SOCKET.IO EVENTS REFERENCE
+--------------------------------------------------------------------------------
+
+................................................................................
+Event 1: connection / connect
+................................................................................
+- Event Name:
+  "connection" (server-side) / "connect" (client-side)
+- Purpose:
+  Establishes an authenticated real-time Socket.IO session for the user.
+- Who sends this event?
+  Initiated by the Client (browser/frontend/Postman) when connecting to
+  http://localhost:5000 with a valid JWT token; handled by Server's
+  io.on("connection") listener.
+- Who receives this event?
+  Both Server ("connection") and the connecting Client ("connect").
+- Required data / payload:
+  Handshake authentication token (see above):
+  { auth: { token: "<jwt_token>" } }
+- Example code (socket.io-client):
+  import { io } from "socket.io-client";
+
+  const socket = io("http://localhost:5000", {
+    auth: { token: "<jwt_token>" }
+  });
+
+  socket.on("connect", () => {
+    console.log("Connected with socket ID:", socket.id);
+  });
+- Expected behavior:
+  1. Server verifies the JWT and attaches userId and user to the socket.
+  2. Server adds socket.id to userSocketMap for that userId.
+  3. If this is the user's first active socket (wasOffline === true), server
+     updates User.isOnline = true in MongoDB and broadcasts "userOnline" to ALL
+     connected clients.
+  4. If the user already had another active socket open, server emits
+     "userOnline" only to the newly connected socket.
+
+
+................................................................................
+Event 2: connect_error
+................................................................................
+- Event Name:
+  "connect_error"
+- Purpose:
+  Notifies the client when the Socket.IO connection is rejected during the
+  authentication handshake or due to network issues.
+- Who sends this event?
+  Socket.IO server / client transport layer.
+- Who receives this event?
+  The Client attempting to connect.
+- Required data / payload:
+  An Error object whose "message" property contains one of:
+  * "Unauthorized access: Authentication token missing"
+  * "Server authentication configuration error"
+  * "Unauthorized access: Invalid token payload"
+  * "Unauthorized access: User not found"
+  * "Unauthorized access: Invalid or expired token"
+- Example code (socket.io-client):
+  socket.on("connect_error", (err) => {
+    console.error("Socket connection failed:", err.message);
+  });
+- Expected behavior:
+  The socket does not connect, and the client receives the error reason.
+
+
+................................................................................
+Event 3: userOnline
+................................................................................
+- Event Name:
+  "userOnline"
+- Purpose:
+  Informs connected clients that a user is online and provides the list of all
+  currently online user IDs.
+- Who sends this event?
+  Server (automatically upon a user's socket connection).
+- Who receives this event?
+  - ALL connected clients (io.emit) if the user was previously offline.
+  - Only the newly connected socket (socket.emit) if that user already had
+    another active socket connected.
+- Required data / payload (sent by Server):
+  {
+    "userId": "6746f1a2b3c4d5e6f7a8b9c1",
+    "isOnline": true,
+    "onlineUsers": [
+      "6746f1a2b3c4d5e6f7a8b9c1",
+      "6746f1a2b3c4d5e6f7a8b9c2"
+    ]
+  }
+- Example code (socket.io-client):
+  socket.on("userOnline", (data) => {
+    console.log(`User ${data.userId} is online. Online list:`, data.onlineUsers);
+  });
+- Expected behavior:
+  Clients update their UI to show the green "online" indicator for online users.
+
+
+................................................................................
+Event 4: sendMessage
+................................................................................
+- Event Name:
+  "sendMessage"
+- Purpose:
+  Sends a private real-time chat message from the connected user to a receiver,
+  persists it to MongoDB, and delivers it immediately to the receiver.
+- Who sends this event?
+  Client (the sender).
+- Who receives this event?
+  Server (listens on socket.on("sendMessage", ...)).
+- Required data / payload (sent by Client):
+  {
+    "receiverId": "6746f1a2b3c4d5e6f7a8b9c2",
+    "text": "Hello Bob in real time!"
+  }
+  Optional 2nd argument: an acknowledgment callback function(response).
+- Example code (socket.io-client):
+  socket.emit(
+    "sendMessage",
+    {
+      receiverId: "6746f1a2b3c4d5e6f7a8b9c2",
+      text: "Hello Bob in real time!"
+    },
+    (response) => {
+      if (response.success) {
+        console.log("Saved message:", response.message);
+      } else {
+        console.error("Send failed:", response.message);
+      }
+    }
+  );
+- Expected behavior:
+  1. Server validates receiverId (valid ObjectId, not equal to sender, user
+     exists in MongoDB) and text (non-empty string, <= 5000 chars).
+  2. On success:
+     * Saves the message to MongoDB (isSeen: false).
+     * Emits "receiveMessage" exclusively to all active sockets of receiverId.
+     * If an acknowledgment callback was provided, invokes:
+       { "success": true, "message": { _id, sender, receiver, text, isSeen, createdAt } }
+  3. On validation or DB error:
+     * Possible error messages:
+       - "Invalid receiver MongoDB ObjectId"
+       - "Cannot send a message to yourself"
+       - "Message text is required"
+       - "Receiver user not found"
+     * If a callback was provided, invokes callback({ success: false, message: "..." }).
+     * If NO callback was provided, emits "messageError" to the sender socket.
+
+
+................................................................................
+Event 5: receiveMessage
+................................................................................
+- Event Name:
+  "receiveMessage"
+- Purpose:
+  Delivers an incoming chat message in real time to the intended receiver.
+- Who sends this event?
+  Server (triggered either by Socket.IO "sendMessage" OR by HTTP
+  "POST /api/messages/send/:receiverId").
+- Who receives this event?
+  Exclusively the Client sockets belonging to the receiverId. Other users
+  never receive private messages not addressed to them.
+- Required data / payload (sent by Server):
+  {
+    "_id": "6746f210b3c4d5e6f7a8b9d5",
+    "sender": "6746f1a2b3c4d5e6f7a8b9c1",
+    "receiver": "6746f1a2b3c4d5e6f7a8b9c2",
+    "text": "Hello Bob in real time!",
+    "isSeen": false,
+    "createdAt": "2026-11-27T08:55:00.000Z"
+  }
+- Example code (socket.io-client):
+  socket.on("receiveMessage", (message) => {
+    console.log("New message received from", message.sender, ":", message.text);
+  });
+- Expected behavior:
+  The receiver's chat UI immediately displays the new message without needing
+  to call GET /api/messages/:userId.
+
+
+................................................................................
+Event 6: messageSeen
+................................................................................
+NOTE: "messageSeen" works in TWO directions:
+  (A) Client -> Server: Receiver marks incoming messages from a sender as seen.
+  (B) Server -> Sender Client: Server notifies the original sender that their
+      messages were seen.
+
+(A) Client -> Server ("messageSeen"):
+- Event Name:
+  "messageSeen"
+- Purpose:
+  Marks unseen messages sent by senderId to the connected user as isSeen: true
+  in MongoDB and notifies the sender in real time.
+- Who sends this event?
+  Client (the receiver who just read the messages).
+- Who receives this event?
+  Server.
+- Required data / payload (sent by Client):
+  {
+    "senderId": "6746f1a2b3c4d5e6f7a8b9c1",
+    "messageIds": ["6746f210b3c4d5e6f7a8b9d5"]
+  }
+  Notes:
+  - senderId (string, required): MongoDB ObjectId of the user who sent the
+    messages.
+  - messageIds (array of strings, optional): Specific message ObjectIds to mark
+    as seen. If omitted or empty [], ALL unseen messages from senderId to the
+    connected user are marked as seen. If non-empty, only valid ObjectIds in
+    the array are updated (if none are valid, an error is returned).
+- Example code (socket.io-client - Receiver marking messages as seen):
+  socket.emit(
+    "messageSeen",
+    {
+      senderId: "6746f1a2b3c4d5e6f7a8b9c1",
+      messageIds: ["6746f210b3c4d5e6f7a8b9d5"]
+    },
+    (response) => {
+      console.log("Seen update result:", response);
+      // { success: true, modifiedCount: 1 }
+    }
+  );
+
+(B) Server -> Sender Client ("messageSeen"):
+- Purpose:
+  Notifies the original sender that the receiver has seen their message(s).
+- Who sends this event?
+  Server (triggered either by Socket.IO "messageSeen" OR by HTTP
+  "GET /api/messages/:userId" when unseen messages are marked seen).
+- Who receives this event?
+  Exclusively the active sockets belonging to senderId.
+- Payload sent by Server:
+  When triggered via Socket.IO "messageSeen":
+  {
+    "senderId": "6746f1a2b3c4d5e6f7a8b9c1",
+    "seenBy": "6746f1a2b3c4d5e6f7a8b9c2",
+    "messageIds": ["6746f210b3c4d5e6f7a8b9d5"],
+    "modifiedCount": 1,
+    "seenAt": "2026-11-27T08:56:00.000Z"
+  }
+  (Note: messageIds is undefined if not supplied in the client emit.)
+  When triggered via HTTP GET /api/messages/:userId:
+  {
+    "senderId": "6746f1a2b3c4d5e6f7a8b9c1",
+    "seenBy": "6746f1a2b3c4d5e6f7a8b9c2",
+    "modifiedCount": 1,
+    "seenAt": "2026-11-27T08:56:00.000Z"
+  }
+- Example code (socket.io-client - Sender listening for seen receipt):
+  socket.on("messageSeen", (data) => {
+    console.log(`Messages seen by ${data.seenBy} at ${data.seenAt}`);
+  });
+- Expected behavior:
+  The sender's UI can update message status indicators (e.g. double-tick /
+  "Seen") in real time.
+
+
+................................................................................
+Event 7: messageError
+................................................................................
+- Event Name:
+  "messageError"
+- Purpose:
+  Reports validation or server errors for "sendMessage" or "messageSeen" when
+  the client did NOT provide an acknowledgment callback function.
+- Who sends this event?
+  Server.
+- Who receives this event?
+  Only the Client socket that sent the invalid "sendMessage" or "messageSeen"
+  event without a callback.
+- Required data / payload (sent by Server):
+  {
+    "success": false,
+    "message": "Message text is required"
+  }
+- Example code (socket.io-client):
+  socket.on("messageError", (err) => {
+    console.error("Socket message error:", err.message);
+  });
+- Expected behavior:
+  Client receives the error message and can display a warning to the user.
+
+
+................................................................................
+Event 8: disconnect
+................................................................................
+- Event Name:
+  "disconnect"
+- Purpose:
+  Handles cleanup when a client closes a socket connection or loses network.
+- Who sends this event?
+  Triggered automatically when a Client disconnects (or calls socket.disconnect()).
+- Who receives this event?
+  Server (socket.on("disconnect")) and Client (socket.on("disconnect")).
+- Required data / payload:
+  None from the application. (Socket.IO provides a disconnect reason string.)
+- Example code (socket.io-client):
+  socket.on("disconnect", (reason) => {
+    console.log("Disconnected:", reason);
+  });
+  // To disconnect manually:
+  socket.disconnect();
+- Expected behavior:
+  1. Server removes the disconnected socket.id from userSocketMap.
+  2. If the user still has other open sockets (e.g., another browser tab),
+     they remain online and "userOffline" is NOT emitted.
+  3. If this was the user's LAST open socket, the server removes the user from
+     userSocketMap, updates MongoDB (isOnline: false, lastSeen: new Date()),
+     and broadcasts "userOffline" to all remaining connected clients.
+
+
+................................................................................
+Event 9: userOffline
+................................................................................
+- Event Name:
+  "userOffline"
+- Purpose:
+  Notifies all connected clients when a user goes completely offline (their
+  last active socket disconnected).
+- Who sends this event?
+  Server (io.emit).
+- Who receives this event?
+  ALL remaining connected clients.
+- Required data / payload (sent by Server):
+  {
+    "userId": "6746f1a2b3c4d5e6f7a8b9c2",
+    "isOnline": false,
+    "lastSeen": "2026-11-27T09:00:00.000Z",
+    "onlineUsers": [
+      "6746f1a2b3c4d5e6f7a8b9c1"
+    ]
+  }
+- Example code (socket.io-client):
+  socket.on("userOffline", (data) => {
+    console.log(`User ${data.userId} went offline at ${data.lastSeen}`);
+  });
+- Expected behavior:
+  Clients update their UI to show the user as offline with their lastSeen time.
+
+
+================================================================================
+7. STEP-BY-STEP TESTING GUIDE USING POSTMAN (HTTP + SOCKET.IO)
+================================================================================
+
+Before You Start:
+1. Make sure your .env file has valid MONGO_URI and JWT_SECRET values.
+2. Start the backend server from the backend directory:
+     npm run dev     (or: npm start)
+3. Confirm the server prints:
+     MongoDB connected: ...
+     Server running on port 5000
+
+IMPORTANT POSTMAN COOKIE WARNING:
+When you test Register or Login in Postman, the server sends back a
+"Set-Cookie: jwt=..." header, and Postman saves that cookie automatically.
+Because this backend checks Cookies BEFORE the Authorization Bearer header,
+if you switch between User A and User B in the same Postman window, clear
+Postman's cookies first (click "Cookies" under the Send button -> delete
+cookies for localhost) so your "Authorization: Bearer <token>" header is used!
+
+--------------------------------------------------------------------------------
+CORRECT TESTING ORDER
+--------------------------------------------------------------------------------
+
+STEP 1: Check Server Health
+- Method & URL: GET http://localhost:5000/api/health
+- Auth: None
+- Expected: 200 OK with { "success": true, "message": "Real-Time Chat Backend is running." }
+
+STEP 2: Register Two New Users (Alice and Bob)
+You need two separate users so they can chat with each other.
+
+2a. Register User 1 (Alice):
+- Method & URL: POST http://localhost:5000/api/auth/register
+- Headers: Content-Type: application/json
+- Body (raw -> JSON):
+  {
+    "name": "Alice",
+    "email": "alice@example.com",
+    "password": "password123",
+    "profilePicture": ""
+  }
+- Expected: 201 Created.
+- SAVE THESE VALUES from the response:
+  * ALICE_ID    = response.user._id  (e.g., "6746f1a2b3c4d5e6f7a8b9c1")
+  * ALICE_TOKEN = response.token
+
+2b. Register User 2 (Bob):
+- Note: Remember to clear Postman cookies if switching users, or just save
+  Bob's token from the JSON response.
+- Method & URL: POST http://localhost:5000/api/auth/register
+- Headers: Content-Type: application/json
+- Body (raw -> JSON):
+  {
+    "name": "Bob",
+    "email": "bob@example.com",
+    "password": "password123"
+  }
+- Expected: 201 Created.
+- SAVE THESE VALUES from the response:
+  * BOB_ID    = response.user._id  (e.g., "6746f1a2b3c4d5e6f7a8b9c2")
+  * BOB_TOKEN = response.token
+
+STEP 3: Login & Get the JWT Token
+(Even though Register already gives you a token, test Login as well!)
+- Method & URL: POST http://localhost:5000/api/auth/login
+- Headers: Content-Type: application/json
+- Body (raw -> JSON):
+  {
+    "email": "alice@example.com",
+    "password": "password123"
+  }
+- Expected: 200 OK.
+- How to get the JWT token from the response:
+  Look in the JSON response body for the "token" field and copy the long
+  string (without quotes), e.g. eyJhbGciOiJIUzI1NiIs...
+  (Postman also receives it in the "Cookies" tab under the name "jwt".)
+
+STEP 4: How to Set Authorization Headers in Postman
+For any protected request:
+1. Clear any old "jwt" cookie in Postman's Cookies manager (recommended when
+   testing multiple users so the header is always what takes effect).
+2. Open the "Authorization" tab in your Postman request:
+   - Set "Auth Type" to "Bearer Token".
+   - Paste ALICE_TOKEN into the "Token" box.
+   (Alternatively, open the "Headers" tab and add:
+    Key: Authorization
+    Value: Bearer <paste ALICE_TOKEN here>)
+
+STEP 5: Test Protected APIs (Get Current User & User APIs)
+5a. Verify who you are logged in as:
+- Method & URL: GET http://localhost:5000/api/auth/me
+- Auth: Bearer ALICE_TOKEN
+- Expected: 200 OK returning Alice's user object.
+
+5b. List all other users:
+- Method & URL: GET http://localhost:5000/api/users
+- Auth: Bearer ALICE_TOKEN
+- Expected: 200 OK returning an array "users" containing Bob (and NOT Alice).
+  You can also grab BOB_ID from here!
+
+5c. Get a single user by ID:
+- Method & URL: GET http://localhost:5000/api/users/<BOB_ID>
+  (Example: http://localhost:5000/api/users/6746f1a2b3c4d5e6f7a8b9c2)
+- Auth: Bearer ALICE_TOKEN
+- Expected: 200 OK returning Bob's user profile.
+
+STEP 6: Send Messages Between Two Users (HTTP)
+6a. Alice sends a message to Bob:
+- Method & URL: POST http://localhost:5000/api/messages/send/<BOB_ID>
+- Auth: Bearer ALICE_TOKEN
+- Headers: Content-Type: application/json
+- Body (raw -> JSON):
+  {
+    "text": "Hi Bob, this is Alice!"
+  }
+- Expected: 201 Created, "data.isSeen" is false.
+
+6b. Bob replies to Alice:
+- Clear Postman cookies first if any exist!
+- Method & URL: POST http://localhost:5000/api/messages/send/<ALICE_ID>
+- Auth: Bearer BOB_TOKEN
+- Headers: Content-Type: application/json
+- Body (raw -> JSON):
+  {
+    "text": "Hey Alice! Got your message."
+  }
+- Expected: 201 Created, "data.isSeen" is false.
+
+STEP 7: Retrieve Chat History (and Verify Seen Status)
+- Clear Postman cookies first if any exist!
+- Method & URL: GET http://localhost:5000/api/messages/<ALICE_ID>
+- Auth: Bearer BOB_TOKEN
+- Expected: 200 OK returning both messages in chronological order ("Hi Bob,
+  this is Alice!" followed by "Hey Alice! Got your message.").
+- Notice: Calling this endpoint as Bob automatically marks Alice's message
+  ("Hi Bob, this is Alice!") as isSeen: true in MongoDB!
+
+STEP 8: Test Socket.IO Real-Time Messaging in Postman
+Postman supports Socket.IO natively (New -> Socket.IO).
+
+8a. Open TWO Socket.IO tabs in Postman (one for Alice, one for Bob):
+  For Tab 1 (Alice):
+  1. Click "New" -> "Socket.IO" (choose Socket.IO v4).
+  2. Enter URL: http://localhost:5000
+  3. Go to the "Headers" tab (or "Settings" / handshake auth if available).
+     In Postman's Headers tab, add:
+       Key: Authorization
+       Value: Bearer <ALICE_TOKEN>
+     (Note: This works because extractSocketToken() in socket.js explicitly
+      checks socket.handshake.headers.authorization!)
+  4. Go to the "Events" tab in Postman and add listeners for:
+     - userOnline     (toggle "Listen" ON)
+     - userOffline    (toggle "Listen" ON)
+     - receiveMessage (toggle "Listen" ON)
+     - messageSeen    (toggle "Listen" ON)
+     - messageError   (toggle "Listen" ON)
+  5. Click "Connect".
+     You should immediately see a "userOnline" event received with Alice's ID!
+
+  For Tab 2 (Bob):
+  1. Open a second "New" -> "Socket.IO" tab.
+  2. Enter URL: http://localhost:5000
+  3. In "Headers", add:
+       Key: Authorization
+       Value: Bearer <BOB_TOKEN>
+  4. Listen to the same events: userOnline, userOffline, receiveMessage,
+     messageSeen, messageError.
+  5. Click "Connect".
+     Tab 1 (Alice) and Tab 2 (Bob) will both receive "userOnline" showing both
+     users in "onlineUsers"!
+
+8b. Send a Real-Time Message (Alice -> Bob):
+  1. In Tab 1 (Alice), go to the "Message" tab.
+  2. Set Event Name to: sendMessage
+  3. Set payload format to JSON and enter:
+     {
+       "receiverId": "<BOB_ID>",
+       "text": "Hello Bob via Socket.IO!"
+     }
+  4. Enable "Ack" (Acknowledgment) in Postman if you want to see the server's
+     callback response, then click "Send".
+  5. Result:
+     - Tab 1 (Alice) receives the Ack: { "success": true, "message": { ... } }
+     - Tab 2 (Bob) IMMEDIATELY receives a "receiveMessage" event with the
+       message object!
+
+8c. Mark Message as Seen in Real Time (Bob -> Alice):
+  1. Copy the "_id" of the message Bob just received (e.g., MSG_ID).
+  2. In Tab 2 (Bob), set Event Name to: messageSeen
+  3. Set JSON payload to:
+     {
+       "senderId": "<ALICE_ID>",
+       "messageIds": ["<MSG_ID>"]
+     }
+  4. Click "Send".
+  5. Result:
+     - Tab 2 (Bob) receives Ack: { "success": true, "modifiedCount": 1 }
+     - Tab 1 (Alice) IMMEDIATELY receives a "messageSeen" event showing
+       seenBy: <BOB_ID> and seenAt!
+
+8d. Test Disconnection & Offline Status:
+  1. In Tab 2 (Bob), click "Disconnect".
+  2. Result: Tab 1 (Alice) immediately receives "userOffline" with Bob's
+     userId, isOnline: false, and lastSeen timestamp.
+
+STEP 9: Test Logout (Optional final HTTP test)
+- Method & URL: POST http://localhost:5000/api/auth/logout
+- Auth: Bearer ALICE_TOKEN
+- Expected: 200 OK, "Logged out successfully.", and Alice's isOnline is set
+  to false in MongoDB.
+
+
+================================================================================
+8. DATA MODELS REFERENCE (USER & MESSAGE)
+================================================================================
+
+1. User Model (models/User.js):
+   - _id            : ObjectId (auto-generated by MongoDB)
+   - name           : String, required, trimmed, 2-60 chars
+   - email          : String, required, unique, trimmed, lowercase, valid email
+   - password       : String, required, min 6 chars, hashed with bcrypt (salt 10),
+                      excluded from queries (select: false) and JSON responses
+   - profilePicture : String, optional, trimmed, default ""
+   - isOnline       : Boolean, default false
+   - lastSeen       : Date, default Date.now
+   - createdAt      : Date, default Date.now
+
+2. Message Model (models/Message.js):
+   - _id       : ObjectId (auto-generated by MongoDB)
+   - sender    : ObjectId (ref: "User"), required
+   - receiver  : ObjectId (ref: "User"), required
+   - text      : String, required, trimmed, max 5000 chars
+   - isSeen    : Boolean, default false
+   - createdAt : Date, default Date.now
+   - Index     : { sender: 1, receiver: 1, createdAt: 1 }
+
+
+================================================================================
+9. COMMON ERRORS AND THEIR SOLUTIONS
+================================================================================
+
+1. 401 Unauthorized - "Unauthorized access. No authentication token provided."
+   - Cause: Neither a "jwt" cookie nor an "Authorization: Bearer <token>"
+     header was sent with a protected request.
+   - Solution: Add "Authorization: Bearer <your_jwt_token>" in Postman's
+     Authorization or Headers tab (and make sure there is a space after Bearer).
+
+2. Wrong User Returned on /api/auth/me or /api/users in Postman
+   - Cause: Postman automatically sends a saved "jwt" cookie from a previous
+     login/register, and this server prioritizes cookies over the
+     Authorization header.
+   - Solution: Open Postman's "Cookies" manager under the Send button and
+     delete the "jwt" cookie for localhost before testing with a different
+     user's Bearer token.
+
+3. 401 Unauthorized - "Unauthorized access. Invalid or expired token."
+   - Cause: The token was copied incorrectly (e.g., extra quotes or spaces),
+     has expired (tokens last 7 days), or JWT_SECRET changed on the server.
+   - Solution: Log in again via POST /api/auth/login and copy the new token.
+
+4. 400 Bad Request - "Invalid MongoDB ObjectId for user." / "...for receiver."
+   - Cause: You left ":id", ":receiverId", or ":userId" in the URL literally,
+     or passed a malformed ID that is not 24 hex characters.
+   - Solution: Replace the placeholder with a real 24-character "_id" from
+     register/login or GET /api/users.
+
+5. 400 Bad Request - "Cannot send a message to yourself."
+   - Cause: Your logged-in user ID is the same as the :receiverId in the URL.
+   - Solution: Make sure you are using the OTHER user's _id as :receiverId.
+
+6. 400 Bad Request - "Invalid JSON payload."
+   - Cause: Syntax error in your JSON body (trailing comma, single quotes,
+     missing quotes around keys).
+   - Solution: Validate your JSON in Postman (Body -> raw -> JSON).
+
+7. 409 Conflict - "User already exists with this email."
+   - Cause: You tried to register with an email already in MongoDB (emails are
+     case-insensitive and stored in lowercase).
+   - Solution: Use a different email for registration or use POST /api/auth/login.
+
+8. 404 Not Found - "Route not found: ..."
+   - Cause: Wrong HTTP method (e.g., GET instead of POST) or typo in the URL.
+   - Solution: Verify the exact HTTP method and path (e.g., /api/auth/login,
+     /api/messages/send/:receiverId).
+
+9. Socket.IO "connect_error": "Unauthorized access: Authentication token missing"
+   - Cause: You connected to Socket.IO without passing the JWT token in
+     auth.token, Authorization header, or jwt cookie.
+   - Solution: Pass auth: { token: "<jwt_token>" } in socket.io-client, OR
+     add Header "Authorization: Bearer <jwt_token>" in Postman Socket.IO.
+
+10. Server Crashes Immediately on Startup ("MONGO_URI is not defined...")
+    - Cause: Missing .env file or missing MONGO_URI environment variable.
+    - Solution: Ensure .env exists in the backend root folder with valid
+      MONGO_URI and JWT_SECRET values.
