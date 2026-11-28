@@ -1,7 +1,11 @@
-const DEFAULT_LOCAL_ORIGINS = [
+const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'https://industry-schedule-s2gq.vercel.app',
 ];
+
+const LOCAL_ORIGIN_REGEX = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+const VERCEL_PREVIEW_ORIGIN_REGEX = /^https:\/\/industry-schedule[a-z0-9-]*\.vercel\.app$/;
 
 const normalizeOrigin = (origin) =>
   origin.trim().replace(/\/+$/, '');
@@ -12,23 +16,30 @@ export const getAllowedOrigins = () => {
     .map(normalizeOrigin)
     .filter(Boolean);
 
-  return new Set([...DEFAULT_LOCAL_ORIGINS, ...configuredOrigins]);
+  return new Set([...DEFAULT_ALLOWED_ORIGINS, ...configuredOrigins]);
+};
+
+export const isOriginAllowed = (origin) => {
+  if (!origin) return true;
+
+  const normalized = normalizeOrigin(origin);
+  const allowedOrigins = getAllowedOrigins();
+
+  return (
+    allowedOrigins.has(normalized) ||
+    LOCAL_ORIGIN_REGEX.test(normalized) ||
+    VERCEL_PREVIEW_ORIGIN_REGEX.test(normalized)
+  );
 };
 
 export const corsOptions = {
   origin: (origin, callback) => {
-    if (!origin) {
+    if (isOriginAllowed(origin)) {
       return callback(null, true);
     }
 
-    const allowedOrigins = getAllowedOrigins();
-
-    if (allowedOrigins.has(normalizeOrigin(origin))) {
-      return callback(null, true);
-    }
-
-    console.log('Blocked CORS origin:', origin);
-    return callback(new Error('Not allowed by CORS'));
+    console.warn('Blocked CORS origin:', origin);
+    return callback(null, false);
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],

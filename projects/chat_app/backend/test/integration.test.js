@@ -106,9 +106,23 @@ async function runTests() {
         "Access-Control-Request-Method": "POST",
       },
     });
+    assert.notEqual(blockedCorsRes.status, 500);
     assert.equal(
       blockedCorsRes.headers.get("access-control-allow-origin"),
       null,
+    );
+
+    const vercelCorsRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://industry-schedule-s2gq.vercel.app",
+        "Access-Control-Request-Method": "POST",
+      },
+    });
+    assert.equal(vercelCorsRes.status, 204);
+    assert.equal(
+      vercelCorsRes.headers.get("access-control-allow-origin"),
+      "https://industry-schedule-s2gq.vercel.app",
     );
 
     process.env.CLIENT_URL = prevClientUrl;

@@ -157,10 +157,12 @@ export const logoutUser = async (req, res, next) => {
       }
     }
 
+    const isProduction = process.env.NODE_ENV === 'production';
+
     res.cookie('jwt', '', {
       httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      secure: isProduction,
+      sameSite: isProduction ? 'none' : 'lax',
       expires: new Date(0),
     });
 

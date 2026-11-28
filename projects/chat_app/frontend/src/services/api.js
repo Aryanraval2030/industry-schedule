@@ -1,7 +1,11 @@
 import axios from "axios";
 
+const DEFAULT_API_URL = import.meta.env.DEV
+  ? "http://localhost:5000"
+  : "https://industry-schedule-5.onrender.com";
+
 export const API_URL = (
-  import.meta.env.VITE_API_URL || "http://localhost:5000"
+  import.meta.env.VITE_API_URL || DEFAULT_API_URL
 ).replace(/\/+$/, "");
 export const TOKEN_STORAGE_KEY = "chat_app_token";
 
