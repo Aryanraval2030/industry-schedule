@@ -1,6 +1,6 @@
 import axios from "axios";
 
-export const API_URL = "https://industry-schedule-5.onrender.com/api";
+const API_URL = "https://industry-schedule-5.onrender.com";
 export const TOKEN_STORAGE_KEY = "chat_app_token";
 
 const api = axios.create({
