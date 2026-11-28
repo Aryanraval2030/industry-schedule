@@ -60,12 +60,59 @@ async function runTests() {
 
   console.log(`Test server running at ${baseUrl}`);
 
-  // 1. Health check
+  // 1. Health check & CORS policy
   {
     const res = await request("/api/health");
     assert.equal(res.status, 200);
     assert.equal(res.data.success, true);
-    console.log("✓ Health check passed");
+
+    // Localhost origin allowed even when CLIENT_URL points to a deployed frontend
+    const prevClientUrl = process.env.CLIENT_URL;
+    process.env.CLIENT_URL = "https://deployed-frontend.example.com/, https://second.example.com";
+
+    const localCorsRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "http://localhost:5173",
+        "Access-Control-Request-Method": "POST",
+      },
+    });
+    assert.equal(localCorsRes.status, 204);
+    assert.equal(
+      localCorsRes.headers.get("access-control-allow-origin"),
+      "http://localhost:5173",
+    );
+    assert.equal(
+      localCorsRes.headers.get("access-control-allow-credentials"),
+      "true",
+    );
+
+    const prodCorsRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://deployed-frontend.example.com",
+        "Access-Control-Request-Method": "POST",
+      },
+    });
+    assert.equal(
+      prodCorsRes.headers.get("access-control-allow-origin"),
+      "https://deployed-frontend.example.com",
+    );
+
+    const blockedCorsRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://unauthorized.example.com",
+        "Access-Control-Request-Method": "POST",
+      },
+    });
+    assert.equal(
+      blockedCorsRes.headers.get("access-control-allow-origin"),
+      null,
+    );
+
+    process.env.CLIENT_URL = prevClientUrl;
+    console.log("✓ Health check & CORS policy passed");
   }
 
   // 2. Register validation & user creation

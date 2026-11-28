@@ -3,6 +3,7 @@ import jwt from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import User from '../models/User.js';
 import Message from '../models/Message.js';
+import { corsOptions } from '../config/cors.js';
 
 let io = null;
 // Maps userId (string) -> Set of active socket IDs for that user
@@ -91,9 +92,8 @@ export const initSocket = (httpServer) => {
 
   io = new Server(httpServer, {
     cors: {
-      origin: process.env.CLIENT_URL || 'http://localhost:5173',
+      ...corsOptions,
       methods: ['GET', 'POST'],
-      credentials: true,
     },
   });
 

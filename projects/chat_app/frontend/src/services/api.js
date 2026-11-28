@@ -1,6 +1,8 @@
 import axios from "axios";
 
-export const API_URL = "https://industry-schedule-5.onrender.com";
+export const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:5000"
+).replace(/\/+$/, "");
 export const TOKEN_STORAGE_KEY = "chat_app_token";
 
 const api = axios.create({
