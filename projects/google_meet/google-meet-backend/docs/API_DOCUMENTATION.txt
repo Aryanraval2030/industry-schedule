@@ -1,0 +1,1656 @@
+================================================================================
+GOOGLE MEET CLONE (PART 2) - BACKEND API & SOCKET.IO DOCUMENTATION
+================================================================================
+
+Local Development URL : http://localhost:5000
+Base API URL          : http://localhost:5000/api
+Socket.IO Server URL  : http://localhost:5000
+
+--------------------------------------------------------------------------------
+INSTALLATION & STARTUP INSTRUCTIONS
+--------------------------------------------------------------------------------
+
+1. Prerequisites:
+   - Node.js (v18+ or v20+)
+   - npm
+   - MongoDB (Local instance or MongoDB Atlas connection URI)
+
+2. Installation:
+   cd google-meet-backend
+   npm install
+
+3. Environment Variables (.env):
+   PORT=5000
+   NODE_ENV=development
+   MONGODB_URI=mongodb://127.0.0.1:27017/google_meet_clone
+   JWT_SECRET=your_secure_jwt_secret_key
+   JWT_EXPIRES_IN=7d
+   COOKIE_EXPIRE_DAYS=7
+   CLIENT_URL=http://localhost:5173
+   MAX_FILE_SIZE_MB=25
+   MAX_RECORDING_SIZE_MB=200
+
+4. How to Run Backend & Commands:
+   - Run directly:               node server.js
+   - Production (package script): npm start
+   - Development (with nodemon):  npm run dev
+
+5. Authentication Note:
+   Protected endpoints accept JWT either via:
+   - Authorization Header: Authorization: Bearer <jwt_token>
+   - HTTP-Only Cookie:     token=<jwt_token> (set automatically on register/login)
+
+================================================================================
+A. AUTHENTICATION APIs
+================================================================================
+
+1. Register User
+--------------------------------------------------------------------------------
+API Name                : Register User
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/auth/register
+Purpose                 : Create a new user account, hash password, and return JWT token.
+Authentication Required : No
+Required Headers        : Content-Type: application/json
+Request Parameters      : None
+Request Body Example    :
+{
+  "name": "Alice Johnson",
+  "email": "alice@example.com",
+  "password": "password123"
+}
+Success Response Example (201 Created):
+{
+  "success": true,
+  "message": "User registered successfully",
+  "data": {
+    "user": {
+      "_id": "6751a1b2c3d4e5f600000001",
+      "name": "Alice Johnson",
+      "email": "alice@example.com",
+      "profilePicture": "",
+      "isOnline": true,
+      "lastSeen": "2026-12-05T07:15:00.000Z",
+      "createdAt": "2026-12-05T07:15:00.000Z",
+      "updatedAt": "2026-12-05T07:15:00.000Z"
+    },
+    "token": "<jwt_token>"
+  }
+}
+Error Response Example (409 Conflict / 400 Bad Request):
+{
+  "success": false,
+  "message": "An account with this email already exists"
+}
+
+2. Login User
+--------------------------------------------------------------------------------
+API Name                : Login User
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/auth/login
+Purpose                 : Authenticate user credentials and return JWT token.
+Authentication Required : No
+Required Headers        : Content-Type: application/json
+Request Parameters      : None
+Request Body Example    :
+{
+  "email": "alice@example.com",
+  "password": "password123"
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Login successful",
+  "data": {
+    "user": {
+      "_id": "6751a1b2c3d4e5f600000001",
+      "name": "Alice Johnson",
+      "email": "alice@example.com",
+      "profilePicture": "",
+      "isOnline": true,
+      "lastSeen": "2026-12-05T07:16:00.000Z",
+      "createdAt": "2026-12-05T07:15:00.000Z",
+      "updatedAt": "2026-12-05T07:16:00.000Z"
+    },
+    "token": "<jwt_token>"
+  }
+}
+Error Response Example (401 Unauthorized):
+{
+  "success": false,
+  "message": "Invalid email or password"
+}
+
+3. Logout User
+--------------------------------------------------------------------------------
+API Name                : Logout User
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/auth/logout
+Purpose                 : Mark user offline, update lastSeen, and clear JWT cookie.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Logged out successfully",
+  "data": {}
+}
+Error Response Example (401 Unauthorized):
+{
+  "success": false,
+  "message": "Not authorized, authentication token missing"
+}
+
+4. Get Current User
+--------------------------------------------------------------------------------
+API Name                : Get Current User
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/auth/me
+Purpose                 : Fetch the currently authenticated user's details.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Current user fetched successfully",
+  "data": {
+    "user": {
+      "_id": "6751a1b2c3d4e5f600000001",
+      "name": "Alice Johnson",
+      "email": "alice@example.com",
+      "profilePicture": "",
+      "isOnline": true,
+      "lastSeen": "2026-12-05T07:16:00.000Z"
+    }
+  }
+}
+Error Response Example (401 Unauthorized):
+{
+  "success": false,
+  "message": "Not authorized, invalid or expired token"
+}
+
+5. Change Password
+--------------------------------------------------------------------------------
+API Name                : Change Password
+HTTP Method             : PUT
+Complete API URL        : http://localhost:5000/api/auth/change-password
+Purpose                 : Verify current password and update to a new password.
+Authentication Required : Yes
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    :
+{
+  "currentPassword": "password123",
+  "newPassword": "newSecurePassword456"
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Password changed successfully",
+  "data": {
+    "token": "<new_jwt_token>"
+  }
+}
+Error Response Example (401 Unauthorized):
+{
+  "success": false,
+  "message": "Current password is incorrect"
+}
+
+================================================================================
+B. USER APIs
+================================================================================
+
+1. Get User Profile
+--------------------------------------------------------------------------------
+API Name                : Get User Profile
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/users/profile
+Purpose                 : Retrieve authenticated user's profile.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "User profile fetched successfully",
+  "data": {
+    "user": {
+      "_id": "6751a1b2c3d4e5f600000001",
+      "name": "Alice Johnson",
+      "email": "alice@example.com",
+      "profilePicture": ""
+    }
+  }
+}
+Error Response Example (401 Unauthorized):
+{
+  "success": false,
+  "message": "Not authorized, authentication token missing"
+}
+
+2. Update User Profile
+--------------------------------------------------------------------------------
+API Name                : Update User Profile
+HTTP Method             : PUT
+Complete API URL        : http://localhost:5000/api/users/profile
+Purpose                 : Update authenticated user's name and/or email.
+Authentication Required : Yes
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    :
+{
+  "name": "Alice M. Johnson",
+  "email": "alice.m@example.com"
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Profile updated successfully",
+  "data": {
+    "user": {
+      "_id": "6751a1b2c3d4e5f600000001",
+      "name": "Alice M. Johnson",
+      "email": "alice.m@example.com",
+      "profilePicture": ""
+    }
+  }
+}
+Error Response Example (409 Conflict):
+{
+  "success": false,
+  "message": "Email is already in use by another account"
+}
+
+3. Update Profile Picture
+--------------------------------------------------------------------------------
+API Name                : Update Profile Picture
+HTTP Method             : PUT
+Complete API URL        : http://localhost:5000/api/users/profile-picture
+Purpose                 : Upload and update user's profile image (jpeg, jpg, png, webp; max 5MB).
+Authentication Required : Yes
+Required Headers        : Content-Type: multipart/form-data, Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    : FormData with field "profilePicture" (image file)
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Profile picture updated successfully",
+  "data": {
+    "user": {
+      "_id": "6751a1b2c3d4e5f600000001",
+      "name": "Alice M. Johnson",
+      "email": "alice.m@example.com",
+      "profilePicture": "/uploads/profiles/8b7e3c5f-1234-4a5b-9c8d-112233445566.png"
+    }
+  }
+}
+Error Response Example (400 Bad Request):
+{
+  "success": false,
+  "message": "Profile picture file is required"
+}
+
+4. Get User By ID
+--------------------------------------------------------------------------------
+API Name                : Get User By ID
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/users/:id
+Purpose                 : Retrieve a user's public profile by MongoDB ObjectId.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: id (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "User fetched successfully",
+  "data": {
+    "user": {
+      "_id": "6751a1b2c3d4e5f600000001",
+      "name": "Alice M. Johnson",
+      "email": "alice.m@example.com",
+      "profilePicture": "/uploads/profiles/8b7e3c5f-1234-4a5b-9c8d-112233445566.png",
+      "isOnline": true
+    }
+  }
+}
+Error Response Example (404 Not Found):
+{
+  "success": false,
+  "message": "User not found"
+}
+
+================================================================================
+C. MEETING APIs
+================================================================================
+
+1. Create Meeting
+--------------------------------------------------------------------------------
+API Name                : Create Meeting
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/meetings
+Purpose                 : Create a new meeting with a generated unique meetingId (xxx-xxxx-xxx) and register creator as host.
+Authentication Required : Yes
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    :
+{
+  "title": "Sprint Planning Sync",
+  "status": "active"
+}
+Success Response Example (201 Created):
+{
+  "success": true,
+  "message": "Meeting created successfully",
+  "data": {
+    "meeting": {
+      "_id": "6751a2b2c3d4e5f600000010",
+      "meetingId": "a1b-2c3d-4e5",
+      "title": "Sprint Planning Sync",
+      "host": {
+        "_id": "6751a1b2c3d4e5f600000001",
+        "name": "Alice Johnson",
+        "email": "alice@example.com"
+      },
+      "participants": [
+        {
+          "_id": "6751a1b2c3d4e5f600000001",
+          "name": "Alice Johnson",
+          "email": "alice@example.com"
+        }
+      ],
+      "startTime": "2026-12-05T07:20:00.000Z",
+      "endTime": null,
+      "status": "active",
+      "permissions": {
+        "allowMic": true,
+        "allowCamera": true,
+        "allowScreenShare": true
+      }
+    }
+  }
+}
+Error Response Example (400 Bad Request):
+{
+  "success": false,
+  "message": "Title must be 1 to 150 characters"
+}
+
+2. Join Meeting
+--------------------------------------------------------------------------------
+API Name                : Join Meeting
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/meetings/:meetingId/join
+Purpose                 : Join an active or scheduled meeting using meetingId or MongoDB _id.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId (e.g. a1b-2c3d-4e5 or ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Joined meeting successfully",
+  "data": {
+    "meeting": {
+      "_id": "6751a2b2c3d4e5f600000010",
+      "meetingId": "a1b-2c3d-4e5",
+      "title": "Sprint Planning Sync",
+      "status": "active"
+    },
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "meeting": "6751a2b2c3d4e5f600000010",
+      "role": "participant",
+      "status": "active",
+      "isMuted": false,
+      "isCameraOn": true,
+      "isHandRaised": false
+    }
+  }
+}
+Error Response Example (403 Forbidden / 400 Bad Request):
+{
+  "success": false,
+  "message": "You have been removed from this meeting by the host"
+}
+
+3. Get Active Meetings
+--------------------------------------------------------------------------------
+API Name                : Get Active Meetings
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/meetings/active
+Purpose                 : Retrieve all active meetings where the user is host or participant.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Active meetings fetched successfully",
+  "data": {
+    "count": 1,
+    "meetings": [
+      {
+        "_id": "6751a2b2c3d4e5f600000010",
+        "meetingId": "a1b-2c3d-4e5",
+        "title": "Sprint Planning Sync",
+        "status": "active"
+      }
+    ]
+  }
+}
+Error Response Example (401 Unauthorized):
+{
+  "success": false,
+  "message": "Not authorized, authentication token missing"
+}
+
+4. Get User Meeting History
+--------------------------------------------------------------------------------
+API Name                : Get User Meeting History
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/meetings/history
+Purpose                 : Retrieve all past and current meetings hosted or joined by the user.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : None
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Meeting history fetched successfully",
+  "data": {
+    "count": 2,
+    "meetings": []
+  }
+}
+Error Response Example (401 Unauthorized):
+{
+  "success": false,
+  "message": "Not authorized, authentication token missing"
+}
+
+5. Get Meeting Details
+--------------------------------------------------------------------------------
+API Name                : Get Meeting Details
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/meetings/:meetingId
+Purpose                 : Retrieve full meeting metadata and active participants (requires participant or host access).
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Meeting details fetched successfully",
+  "data": {
+    "meeting": {
+      "_id": "6751a2b2c3d4e5f600000010",
+      "meetingId": "a1b-2c3d-4e5",
+      "title": "Sprint Planning Sync",
+      "status": "active"
+    },
+    "activeParticipants": []
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Access denied: you are not a participant of this meeting"
+}
+
+6. Leave Meeting
+--------------------------------------------------------------------------------
+API Name                : Leave Meeting
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/meetings/:meetingId/leave
+Purpose                 : Mark the current user as having left the meeting and notify room via Socket.IO.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Left meeting successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "status": "left",
+      "isOnline": false
+    }
+  }
+}
+Error Response Example (400 Bad Request):
+{
+  "success": false,
+  "message": "You are not an active participant in this meeting"
+}
+
+7. End Meeting (Host Only)
+--------------------------------------------------------------------------------
+API Name                : End Meeting
+HTTP Method             : PUT
+Complete API URL        : http://localhost:5000/api/meetings/:meetingId/end
+Purpose                 : End the meeting, mark all participants left, stop active recordings, and broadcast meeting-ended event.
+Authentication Required : Yes (Host Only)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Meeting ended successfully",
+  "data": {
+    "meeting": {
+      "_id": "6751a2b2c3d4e5f600000010",
+      "meetingId": "a1b-2c3d-4e5",
+      "status": "ended",
+      "endTime": "2026-12-05T08:00:00.000Z"
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the meeting host can perform this action"
+}
+
+8. Delete Meeting (Host Only)
+--------------------------------------------------------------------------------
+API Name                : Delete Meeting
+HTTP Method             : DELETE
+Complete API URL        : http://localhost:5000/api/meetings/:meetingId
+Purpose                 : Permanently delete a meeting and all associated participants, shared files, and recordings.
+Authentication Required : Yes (Host Only)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Meeting deleted successfully",
+  "data": {}
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the meeting host can perform this action"
+}
+
+================================================================================
+D. PARTICIPANTS APIs
+================================================================================
+
+1. Get All Participants
+--------------------------------------------------------------------------------
+API Name                : Get All Participants
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId
+Purpose                 : Retrieve all participants in a meeting (optional ?status=active|left|removed filter).
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path: meetingId | Query (optional): status=active
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participants fetched successfully",
+  "data": {
+    "count": 2,
+    "participants": []
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Access denied: you are not a participant of this meeting"
+}
+
+2. Get Participant Details
+--------------------------------------------------------------------------------
+API Name                : Get Participant Details
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/participants/:participantId
+Purpose                 : Get details for a specific participant record.
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: participantId (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant details fetched successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "role": "participant",
+      "status": "active",
+      "isMuted": false,
+      "isCameraOn": true,
+      "isOnline": true
+    }
+  }
+}
+Error Response Example (404 Not Found):
+{
+  "success": false,
+  "message": "Participant not found"
+}
+
+3. Join Participant
+--------------------------------------------------------------------------------
+API Name                : Join Participant
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/join
+Purpose                 : Register or reactivate the current user as an active participant in the meeting.
+Authentication Required : Yes
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant joined meeting successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "status": "active"
+    }
+  }
+}
+Error Response Example (404 Not Found):
+{
+  "success": false,
+  "message": "Meeting not found"
+}
+
+4. Remove Participant (Host Only)
+--------------------------------------------------------------------------------
+API Name                : Remove Participant
+HTTP Method             : DELETE
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/:participantId
+Purpose                 : Remove a participant from the meeting and notify room via Socket.IO.
+Authentication Required : Yes (Host Only)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameters: meetingId, participantId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant removed successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "status": "removed",
+      "isOnline": false
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the meeting host can perform this action"
+}
+
+5. Update Participant Status
+--------------------------------------------------------------------------------
+API Name                : Update Participant Status
+HTTP Method             : PATCH
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/status
+Purpose                 : Update own mute, camera, screen sharing, or online status while enforcing host permissions.
+Authentication Required : Yes (Active Meeting Participant)
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    :
+{
+  "isMuted": true,
+  "isCameraOn": false,
+  "isScreenSharing": false
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant status updated successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "isMuted": true,
+      "isCameraOn": false,
+      "isScreenSharing": false
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Microphone access is currently disabled by the host"
+}
+
+6. Mute / Unmute Participant
+--------------------------------------------------------------------------------
+API Name                : Mute / Unmute Participant
+HTTP Method             : PATCH
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/:participantId/mute
+Purpose                 : Mute or unmute a participant (allowed for host or the participant themselves).
+Authentication Required : Yes (Active Meeting Participant or Host)
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameters: meetingId, participantId
+Request Body Example    :
+{
+  "isMuted": true
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant muted successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "isMuted": true
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the host or the participant themselves can change mute state"
+}
+
+7. Camera On / Off Participant
+--------------------------------------------------------------------------------
+API Name                : Camera On / Off Participant
+HTTP Method             : PATCH
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/:participantId/camera
+Purpose                 : Turn participant camera on or off (allowed for host or the participant themselves).
+Authentication Required : Yes (Active Meeting Participant or Host)
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameters: meetingId, participantId
+Request Body Example    :
+{
+  "isCameraOn": false
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant camera turned off successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "isCameraOn": false
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Camera access is disabled by the host"
+}
+
+8. Update Last Seen & Online Status
+--------------------------------------------------------------------------------
+API Name                : Update Last Seen
+HTTP Method             : PATCH
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/last-seen
+Purpose                 : Update participant and user online/offline presence and lastSeen timestamp.
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    :
+{
+  "isOnline": true
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Presence and last seen updated successfully",
+  "data": {
+    "isOnline": true,
+    "lastSeen": "2026-12-05T07:30:00.000Z"
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Access denied: you are not a participant of this meeting"
+}
+
+================================================================================
+E. FILE SHARING APIs
+================================================================================
+
+1. Upload & Share File
+--------------------------------------------------------------------------------
+API Name                : Upload & Share File
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/files/meeting/:meetingId/upload
+Purpose                 : Upload a file via Multer to uploads/files and share it with meeting participants.
+Authentication Required : Yes (Active Meeting Participant)
+Required Headers        : Content-Type: multipart/form-data, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : FormData with field "file" (pdf, doc/docx, xls/xlsx, ppt/pptx, txt, csv, zip, images, mp3, mp4, webm; max 25MB)
+Success Response Example (201 Created):
+{
+  "success": true,
+  "message": "File uploaded and shared successfully",
+  "data": {
+    "file": {
+      "_id": "6751a4b2c3d4e5f600000030",
+      "meeting": "6751a2b2c3d4e5f600000010",
+      "originalName": "agenda.pdf",
+      "fileName": "c3d4e5f6-1111-2222-3333-444455556666.pdf",
+      "mimeType": "application/pdf",
+      "size": 102400
+    }
+  }
+}
+Error Response Example (400 Bad Request):
+{
+  "success": false,
+  "message": "File is required"
+}
+
+2. Get Shared Files
+--------------------------------------------------------------------------------
+API Name                : Get Shared Files
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/files/meeting/:meetingId
+Purpose                 : List all files shared in a specific meeting.
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Shared files fetched successfully",
+  "data": {
+    "count": 1,
+    "files": []
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Access denied: you are not a participant of this meeting"
+}
+
+3. Download Shared File
+--------------------------------------------------------------------------------
+API Name                : Download Shared File
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/files/:fileId/download
+Purpose                 : Securely download a shared file (restricted to meeting participants; prevents path traversal).
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: fileId (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+Binary file stream with Content-Disposition attachment header.
+Error Response Example (403 Forbidden / 404 Not Found):
+{
+  "success": false,
+  "message": "Access denied: you are not a participant of this meeting"
+}
+
+4. Delete Shared File
+--------------------------------------------------------------------------------
+API Name                : Delete Shared File
+HTTP Method             : DELETE
+Complete API URL        : http://localhost:5000/api/files/:fileId
+Purpose                 : Delete a shared file from disk and database (uploader or meeting host only).
+Authentication Required : Yes (Uploader or Meeting Host)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: fileId (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Shared file deleted successfully",
+  "data": {}
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the uploader or meeting host can delete this file"
+}
+
+================================================================================
+F. RECORDING APIs
+================================================================================
+
+1. Start Recording Session
+--------------------------------------------------------------------------------
+API Name                : Start Recording Session
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/recordings/meeting/:meetingId/start
+Purpose                 : Create and start a meeting recording session (actual media capture happens on frontend MediaRecorder API).
+Authentication Required : Yes (Active Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (201 Created):
+{
+  "success": true,
+  "message": "Recording session started",
+  "data": {
+    "recording": {
+      "_id": "6751a5b2c3d4e5f600000040",
+      "meeting": "6751a2b2c3d4e5f600000010",
+      "status": "recording",
+      "startedAt": "2026-12-05T07:35:00.000Z",
+      "duration": 0
+    }
+  }
+}
+Error Response Example (409 Conflict):
+{
+  "success": false,
+  "message": "A recording session is already in progress for this meeting"
+}
+
+2. Stop Recording Session
+--------------------------------------------------------------------------------
+API Name                : Stop Recording Session
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/recordings/:recordingId/stop
+Purpose                 : Stop an active recording session and compute duration.
+Authentication Required : Yes (Recording Starter or Host)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: recordingId (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Recording session stopped",
+  "data": {
+    "recording": {
+      "_id": "6751a5b2c3d4e5f600000040",
+      "status": "stopped",
+      "stoppedAt": "2026-12-05T07:40:00.000Z",
+      "duration": 300
+    }
+  }
+}
+Error Response Example (400 Bad Request):
+{
+  "success": false,
+  "message": "Recording session is not currently active"
+}
+
+3. Upload Recording Media File
+--------------------------------------------------------------------------------
+API Name                : Upload Recording Media File
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/recordings/:recordingId/upload
+Purpose                 : Upload the MediaRecorder-captured recording file (webm, mp4, mkv, ogg, wav, mp3; max 200MB) to uploads/recordings.
+Authentication Required : Yes (Recording Starter or Host)
+Required Headers        : Content-Type: multipart/form-data, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: recordingId (MongoDB ObjectId)
+Request Body Example    : FormData with field "recording" (video/audio file)
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Recording uploaded successfully",
+  "data": {
+    "recording": {
+      "_id": "6751a5b2c3d4e5f600000040",
+      "status": "uploaded",
+      "originalName": "meeting-recording.webm",
+      "fileName": "f1e2d3c4-5555-6666-7777-888899990000.webm",
+      "mimeType": "video/webm",
+      "size": 5242880
+    }
+  }
+}
+Error Response Example (400 Bad Request):
+{
+  "success": false,
+  "message": "Recording media file is required"
+}
+
+4. Get Recording Details
+--------------------------------------------------------------------------------
+API Name                : Get Recording Details
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/recordings/:recordingId
+Purpose                 : Get metadata for a specific recording session.
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: recordingId (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Recording details fetched successfully",
+  "data": {
+    "recording": {
+      "_id": "6751a5b2c3d4e5f600000040",
+      "status": "uploaded",
+      "duration": 300
+    }
+  }
+}
+Error Response Example (404 Not Found):
+{
+  "success": false,
+  "message": "Recording not found"
+}
+
+5. Get Meeting Recordings
+--------------------------------------------------------------------------------
+API Name                : Get Meeting Recordings
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/recordings/meeting/:meetingId
+Purpose                 : List all recordings associated with a meeting.
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Meeting recordings fetched successfully",
+  "data": {
+    "count": 1,
+    "recordings": []
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Access denied: you are not a participant of this meeting"
+}
+
+6. Download Recording
+--------------------------------------------------------------------------------
+API Name                : Download Recording
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/recordings/:recordingId/download
+Purpose                 : Download an uploaded recording media file safely from uploads/recordings.
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: recordingId (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+Binary media stream with Content-Disposition attachment header.
+Error Response Example (404 Not Found):
+{
+  "success": false,
+  "message": "No uploaded media file exists for this recording session"
+}
+
+7. Delete Recording
+--------------------------------------------------------------------------------
+API Name                : Delete Recording
+HTTP Method             : DELETE
+Complete API URL        : http://localhost:5000/api/recordings/:recordingId
+Purpose                 : Delete a recording session and remove any uploaded file from disk.
+Authentication Required : Yes (Recording Starter or Host)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: recordingId (MongoDB ObjectId)
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Recording deleted successfully",
+  "data": {}
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the recording starter or meeting host can delete this recording"
+}
+
+================================================================================
+G. HAND RAISE APIs
+================================================================================
+
+1. Raise Hand
+--------------------------------------------------------------------------------
+API Name                : Raise Hand
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/hand-raise
+Purpose                 : Raise participant's hand, persist timestamp, and notify room/host via Socket.IO.
+Authentication Required : Yes (Active Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Hand raised successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "isHandRaised": true,
+      "handRaisedAt": "2026-12-05T07:45:00.000Z"
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "You are not an active participant in this meeting"
+}
+
+2. Lower Hand
+--------------------------------------------------------------------------------
+API Name                : Lower Hand
+HTTP Method             : POST
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/hand-lower
+Purpose                 : Lower own hand (or host may pass userId to lower another participant's hand).
+Authentication Required : Yes (Active Meeting Participant or Host)
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    :
+{
+  "userId": "6751a1b2c3d4e5f600000002"
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Hand lowered successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "isHandRaised": false,
+      "handRaisedAt": null
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the host can lower another participant hand"
+}
+
+3. Get Participants with Raised Hands
+--------------------------------------------------------------------------------
+API Name                : Get Participants with Raised Hands
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/participants/meeting/:meetingId/raised-hands
+Purpose                 : Retrieve active participants with raised hands ordered by handRaisedAt ascending.
+Authentication Required : Yes (Active Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Raised hands fetched successfully",
+  "data": {
+    "count": 1,
+    "participants": [
+      {
+        "_id": "6751a3b2c3d4e5f600000020",
+        "isHandRaised": true,
+        "handRaisedAt": "2026-12-05T07:45:00.000Z"
+      }
+    ]
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "You are not an active participant in this meeting"
+}
+
+================================================================================
+H. PERMISSION APIs (HOT PERMISSION SYSTEM)
+================================================================================
+
+1. Get Meeting Permissions
+--------------------------------------------------------------------------------
+API Name                : Get Meeting Permissions
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/permissions/meeting/:meetingId
+Purpose                 : Get global meeting permissions and per-participant permission states.
+Authentication Required : Yes (Meeting Participant)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Meeting permissions fetched successfully",
+  "data": {
+    "meetingPermissions": {
+      "allowMic": true,
+      "allowCamera": true,
+      "allowScreenShare": true
+    },
+    "participants": []
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Access denied: you are not a participant of this meeting"
+}
+
+2. Update Meeting-Wide Permissions (Host Only)
+--------------------------------------------------------------------------------
+API Name                : Update Meeting Permissions
+HTTP Method             : PATCH
+Complete API URL        : http://localhost:5000/api/permissions/meeting/:meetingId
+Purpose                 : Allow or deny microphone, camera, and screen sharing across the meeting and enforce on participants.
+Authentication Required : Yes (Host Only)
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    :
+{
+  "allowMic": false,
+  "allowCamera": true,
+  "allowScreenShare": false
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Meeting permissions updated successfully",
+  "data": {
+    "permissions": {
+      "allowMic": false,
+      "allowCamera": true,
+      "allowScreenShare": false
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the meeting host can perform this action"
+}
+
+3. Mute All Participants (Host Only)
+--------------------------------------------------------------------------------
+API Name                : Mute All Participants
+HTTP Method             : PATCH
+Complete API URL        : http://localhost:5000/api/permissions/meeting/:meetingId/mute-all
+Purpose                 : Mute all active non-host participants and broadcast all-participants-muted event.
+Authentication Required : Yes (Host Only)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameter: meetingId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "All participants muted successfully",
+  "data": {
+    "modifiedCount": 3
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the meeting host can perform this action"
+}
+
+4. Control Individual Participant Permissions & State (Host Only)
+--------------------------------------------------------------------------------
+API Name                : Control Individual Participant
+HTTP Method             : PATCH
+Complete API URL        : http://localhost:5000/api/permissions/meeting/:meetingId/participant/:participantId
+Purpose                 : Grant/revoke mic, camera, or screen share permissions or toggle media state for an individual participant.
+Authentication Required : Yes (Host Only)
+Required Headers        : Content-Type: application/json, Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameters: meetingId, participantId
+Request Body Example    :
+{
+  "allowMic": false,
+  "allowCamera": true,
+  "allowScreenShare": false,
+  "isMuted": true
+}
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant permissions and state updated successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "isMuted": true,
+      "permissions": {
+        "allowMic": false,
+        "allowCamera": true,
+        "allowScreenShare": false
+      }
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the meeting host can perform this action"
+}
+
+5. Remove Participant via Host Permissions (Host Only)
+--------------------------------------------------------------------------------
+API Name                : Remove Participant (Host Permission Control)
+HTTP Method             : DELETE
+Complete API URL        : http://localhost:5000/api/permissions/meeting/:meetingId/participant/:participantId
+Purpose                 : Remove a participant from the meeting and emit participant-removed & user-left events.
+Authentication Required : Yes (Host Only)
+Required Headers        : Authorization: Bearer <jwt_token>
+Request Parameters      : Path parameters: meetingId, participantId
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Participant removed by host successfully",
+  "data": {
+    "participant": {
+      "_id": "6751a3b2c3d4e5f600000020",
+      "status": "removed"
+    }
+  }
+}
+Error Response Example (403 Forbidden):
+{
+  "success": false,
+  "message": "Only the meeting host can perform this action"
+}
+
+================================================================================
+I. HEALTH CHECK API
+================================================================================
+
+1. Health Check
+--------------------------------------------------------------------------------
+API Name                : Health Check
+HTTP Method             : GET
+Complete API URL        : http://localhost:5000/api/health
+Purpose                 : Verify backend server availability and uptime.
+Authentication Required : No
+Required Headers        : None
+Request Parameters      : None
+Request Body Example    : None
+Success Response Example (200 OK):
+{
+  "success": true,
+  "message": "Server is healthy",
+  "data": {
+    "status": "ok",
+    "uptime": 42.15,
+    "timestamp": "2026-12-05T07:50:00.000Z"
+  }
+}
+Error Response Example (500 Internal Server Error):
+{
+  "success": false,
+  "message": "Internal server error"
+}
+
+================================================================================
+J. SOCKET.IO EVENTS (WEBRTC SIGNALING & REAL-TIME EVENTS)
+================================================================================
+
+Socket Authentication:
+Connect with JWT in handshake auth or Authorization header:
+io("http://localhost:5000", { auth: { token: "<jwt_token>" } })
+
+--------------------------------------------------------------------------------
+1. Event Name        : join-room
+   Direction         : Client to Server
+   Purpose           : Authenticate membership, join meeting Socket.IO room, and mark participant online.
+   Payload Example   : { "meetingId": "a1b-2c3d-4e5" }
+   Expected Response : Emits "room-joined" (and optional ack callback) with:
+                       { "success": true, "data": { "meetingId": "a1b-2c3d-4e5", "permissions": {...}, "participant": {...}, "participants": [...] } }
+                       Broadcasts "user-joined" to other sockets in the room.
+
+2. Event Name        : room-joined
+   Direction         : Server to Client
+   Purpose           : Deliver current room state, permissions, and active participants to the joining client.
+   Payload Example   : { "meetingId": "a1b-2c3d-4e5", "permissions": {...}, "participant": {...}, "participants": [...] }
+   Expected Response : Client initializes peer connections for existing participants.
+
+3. Event Name        : user-joined
+   Direction         : Server to Client
+   Purpose           : Notify existing room participants when a new user joins the room.
+   Payload Example   :
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "participantId": "6751a3b2c3d4e5f600000020",
+     "user": { "_id": "...", "name": "Bob", "email": "bob@example.com", "profilePicture": "" },
+     "role": "participant",
+     "socketId": "socket_abc123",
+     "isMuted": false,
+     "isCameraOn": true,
+     "isScreenSharing": false,
+     "isHandRaised": false
+   }
+   Expected Response : Existing peers initiate WebRTC offer/connection to new peer.
+
+4. Event Name        : leave-room
+   Direction         : Client to Server
+   Purpose           : Leave a meeting Socket.IO room and update participant presence to offline.
+   Payload Example   : { "meetingId": "a1b-2c3d-4e5" }
+   Expected Response : Optional ack { "success": true, "message": "Left room successfully" } and broadcasts "user-left".
+
+5. Event Name        : user-left
+   Direction         : Server to Client
+   Purpose           : Notify room members when a participant leaves, disconnects, or is removed.
+   Payload Example   :
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "userId": "6751a1b2c3d4e5f600000002",
+     "participantId": "6751a3b2c3d4e5f600000020",
+     "name": "Bob",
+     "socketId": "socket_abc123",
+     "reason": "left-room"
+   }
+   Expected Response : Clients close the corresponding RTCPeerConnection and remove participant tile.
+
+6. Event Name        : offer
+   Direction         : Client to Server AND Server to Client
+   Purpose           : Forward WebRTC SDP offer from sender to targetSocketId inside the same meeting room.
+   Payload Example (Client -> Server):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "targetSocketId": "socket_xyz789",
+     "offer": { "type": "offer", "sdp": "v=0..." }
+   }
+   Expected Response (Server -> Target Client):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "fromSocketId": "socket_abc123",
+     "fromUserId": "6751a1b2c3d4e5f600000001",
+     "offer": { "type": "offer", "sdp": "v=0..." }
+   }
+
+7. Event Name        : answer
+   Direction         : Client to Server AND Server to Client
+   Purpose           : Forward WebRTC SDP answer from callee to targetSocketId inside the same meeting room.
+   Payload Example (Client -> Server):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "targetSocketId": "socket_abc123",
+     "answer": { "type": "answer", "sdp": "v=0..." }
+   }
+   Expected Response (Server -> Target Client):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "fromSocketId": "socket_xyz789",
+     "fromUserId": "6751a1b2c3d4e5f600000002",
+     "answer": { "type": "answer", "sdp": "v=0..." }
+   }
+
+8. Event Name        : ice-candidate
+   Direction         : Client to Server AND Server to Client
+   Purpose           : Exchange WebRTC ICE candidates between peers in the same meeting room.
+   Payload Example (Client -> Server):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "targetSocketId": "socket_xyz789",
+     "candidate": { "candidate": "candidate:...", "sdpMid": "0", "sdpMLineIndex": 0 }
+   }
+   Expected Response (Server -> Target Client):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "fromSocketId": "socket_abc123",
+     "fromUserId": "6751a1b2c3d4e5f600000001",
+     "candidate": { "candidate": "candidate:...", "sdpMid": "0", "sdpMLineIndex": 0 }
+   }
+
+9. Event Name        : participant-updated
+   Direction         : Client to Server AND Server to Client
+   Purpose           : Synchronize participant media states (mute, camera, screen share) across the room while enforcing host permissions.
+   Payload Example (Client -> Server):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "isMuted": true,
+     "isCameraOn": false,
+     "isScreenSharing": false
+   }
+   Expected Response (Server -> Client Broadcast):
+   {
+     "meetingId": "a1b-2c3d-4e5",
+     "participantId": "6751a3b2c3d4e5f600000020",
+     "userId": "6751a1b2c3d4e5f600000002",
+     "isMuted": true,
+     "isCameraOn": false,
+     "isScreenSharing": false,
+     "isHandRaised": false,
+     "isOnline": true
+   }
+
+10. Event Name       : hand-raise
+    Direction        : Client to Server AND Server to Client
+    Purpose          : Raise participant hand, update DB state, broadcast to room, and notify host.
+    Payload Example (Client -> Server):
+    { "meetingId": "a1b-2c3d-4e5" }
+    Expected Response (Server -> Client Broadcast):
+    {
+      "meetingId": "a1b-2c3d-4e5",
+      "participantId": "6751a3b2c3d4e5f600000020",
+      "userId": "6751a1b2c3d4e5f600000002",
+      "name": "Bob",
+      "handRaisedAt": "2026-12-05T07:45:00.000Z"
+    }
+
+11. Event Name       : host-hand-raise-notification
+    Direction        : Server to Client (Host Socket Only)
+    Purpose          : Direct notification to the host when a participant raises their hand.
+    Payload Example  :
+    {
+      "meetingId": "a1b-2c3d-4e5",
+      "participantId": "6751a3b2c3d4e5f600000020",
+      "userId": "6751a1b2c3d4e5f600000002",
+      "name": "Bob",
+      "handRaisedAt": "2026-12-05T07:45:00.000Z"
+    }
+    Expected Response : Host UI displays raised hand alert.
+
+12. Event Name       : hand-lowered
+    Direction        : Client to Server AND Server to Client
+    Purpose          : Lower own hand (or targetUserId if triggered by host) and broadcast update.
+    Payload Example (Client -> Server):
+    { "meetingId": "a1b-2c3d-4e5", "targetUserId": "6751a1b2c3d4e5f600000002" }
+    Expected Response (Server -> Client Broadcast):
+    {
+      "meetingId": "a1b-2c3d-4e5",
+      "participantId": "6751a3b2c3d4e5f600000020",
+      "userId": "6751a1b2c3d4e5f600000002",
+      "loweredBy": "6751a1b2c3d4e5f600000001"
+    }
+
+13. Event Name       : screen-share-started
+    Direction        : Client to Server AND Server to Client
+    Purpose          : Notify room that a participant started screen sharing (blocked if host disabled screen sharing).
+    Payload Example (Client -> Server):
+    { "meetingId": "a1b-2c3d-4e5" }
+    Expected Response (Server -> Client Broadcast):
+    {
+      "meetingId": "a1b-2c3d-4e5",
+      "participantId": "6751a3b2c3d4e5f600000020",
+      "userId": "6751a1b2c3d4e5f600000002",
+      "name": "Bob",
+      "socketId": "socket_abc123"
+    }
+
+14. Event Name       : screen-share-stopped
+    Direction        : Client to Server AND Server to Client
+    Purpose          : Notify room that a participant stopped screen sharing.
+    Payload Example (Client -> Server):
+    { "meetingId": "a1b-2c3d-4e5" }
+    Expected Response (Server -> Client Broadcast):
+    {
+      "meetingId": "a1b-2c3d-4e5",
+      "participantId": "6751a3b2c3d4e5f600000020",
+      "userId": "6751a1b2c3d4e5f600000002",
+      "name": "Bob",
+      "socketId": "socket_abc123"
+    }
+
+15. Event Name       : meeting-ended
+    Direction        : Server to Client
+    Purpose          : Notify all connected participants when the host ends or deletes the meeting.
+    Payload Example  :
+    {
+      "meetingId": "a1b-2c3d-4e5",
+      "endedBy": "6751a1b2c3d4e5f600000001",
+      "endTime": "2026-12-05T08:00:00.000Z"
+    }
+    Expected Response : Clients close peer connections and redirect to meeting ended screen.
+
+16. Event Name       : permissions-updated
+    Direction        : Server to Client
+    Purpose          : Notify room or specific participant when host updates mic, camera, or screen share permissions.
+    Payload Example  :
+    {
+      "meetingId": "a1b-2c3d-4e5",
+      "permissions": { "allowMic": false, "allowCamera": true, "allowScreenShare": false },
+      "updatedBy": "6751a1b2c3d4e5f600000001"
+    }
+    Expected Response : Clients enforce the updated permission states in UI/tracks.
+
+17. Event Name       : all-participants-muted
+    Direction        : Server to Client
+    Purpose          : Notify room when host mutes all participants.
+    Payload Example  :
+    { "meetingId": "a1b-2c3d-4e5", "mutedBy": "6751a1b2c3d4e5f600000001" }
+    Expected Response : Non-host clients mute local microphone tracks.
+
+18. Event Name       : participant-removed
+    Direction        : Server to Client (Target Socket)
+    Purpose          : Notify a specific participant that they were removed by the host.
+    Payload Example  :
+    { "meetingId": "a1b-2c3d-4e5", "removedBy": "6751a1b2c3d4e5f600000001" }
+    Expected Response : Client disconnects from room and displays removal notice.
+
+19. Event Name       : file-shared
+    Direction        : Server to Client
+    Purpose          : Notify room participants when a file is uploaded and shared.
+    Payload Example  :
+    { "meetingId": "a1b-2c3d-4e5", "file": { "_id": "...", "originalName": "agenda.pdf", "size": 102400 } }
+    Expected Response : Clients refresh shared files list.
+
+20. Event Name       : recording-started
+    Direction        : Server to Client
+    Purpose          : Notify room participants when a recording session starts.
+    Payload Example  :
+    { "meetingId": "a1b-2c3d-4e5", "recording": { "_id": "...", "status": "recording" } }
+    Expected Response : Clients display recording indicator.
+
+21. Event Name       : recording-stopped
+    Direction        : Server to Client
+    Purpose          : Notify room participants when a recording session stops.
+    Payload Example  :
+    { "meetingId": "a1b-2c3d-4e5", "recordingId": "...", "stoppedAt": "2026-12-05T07:40:00.000Z", "duration": 300 }
+    Expected Response : Clients hide recording indicator.
+
+22. Event Name       : socket-error
+    Direction        : Server to Client
+    Purpose          : Report authorization or validation errors for Socket.IO events.
+    Payload Example  :
+    { "success": false, "message": "Host has disabled screen sharing" }
+    Expected Response : Client displays error feedback.
